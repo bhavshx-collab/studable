@@ -68,14 +68,18 @@ async def matching_websocket(
         return
 
     origin = websocket.headers.get("origin")
-    if origin and settings.ENVIRONMENT == "production":
-        if origin not in settings.CORS_ORIGINS:
+    if origin and settings.is_production:
+        if origin.strip().rstrip("/") not in settings.CORS_ORIGINS:
             await websocket.close(code=1008, reason="Origin not allowed")
             return
 
-    # ── 2. Accept & Initial State Snapshot ────────────────────────────────────
+    # ── 2. Accept & Subscribe BEFORE Initial Snapshot ─────────────────────────
     await websocket.accept()
     logger.info("Matching WS connected: user=%s", user_id)
+
+    pubsub = redis.pubsub()
+    channel = f"channel:user:{user_id}"
+    await pubsub.subscribe(channel)
 
     db = SessionLocal()
     try:
@@ -88,14 +92,11 @@ async def matching_websocket(
     finally:
         db.close()
 
-    # ── 3. Subscribe to Pub/Sub Channel ───────────────────────────────────────
+    # ── 3. Forward Pub/Sub Channel Events ─────────────────────────────────────
     pubsub_task: Optional[asyncio.Task] = None
 
     async def _pubsub_forwarder():
-        pubsub = redis.pubsub()
-        channel = f"channel:user:{user_id}"
         try:
-            await pubsub.subscribe(channel)
             async for message in pubsub.listen():
                 if message and message.get("type") == "message":
                     raw_data = message.get("data")
@@ -110,7 +111,7 @@ async def matching_websocket(
         finally:
             try:
                 await pubsub.unsubscribe(channel)
-                await pubsub.close()
+                await pubsub.aclose()
             except Exception:
                 pass
 

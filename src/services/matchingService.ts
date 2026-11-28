@@ -5,43 +5,22 @@
  * Connects to FastAPI backend (/api/v1/matching/* and /api/v1/ws/matching).
  */
 
-import { MatchingMode, MatchProposal, UserProfile } from '../types/domain';
-import { getAccessToken } from './authApi';
-
-const getApiBaseUrl = (): string => {
-  if (typeof process !== 'undefined' && process.env?.BACKEND_URL) {
-    return process.env.BACKEND_URL.replace(/\/$/, '');
-  }
-  if (import.meta.env.VITE_API_URL) {
-    return import.meta.env.VITE_API_URL.replace(/\/$/, '');
-  }
-  return '';
-};
-
-const API_BASE_URL = getApiBaseUrl();
-const WS_BASE_URL = API_BASE_URL
-  ? API_BASE_URL.replace(/^http/, 'ws')
-  : (typeof window !== 'undefined'
-      ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
-      : 'ws://localhost:8000');
+import type { MatchingMode } from '../types/domain';
+import { WS_BASE_URL } from './apiConfig.ts';
+import { apiFetch, ensureValidAccessToken, getAccessToken } from './authApi.ts';
 
 // ── REST API Functions ────────────────────────────────────────────────────────
 
 /**
  * Request a short-lived single-use WebSocket ticket.
+ * Automatically refreshes expired access tokens via apiFetch.
  */
 export async function getWsTicket(): Promise<string | null> {
-  const token = getAccessToken();
+  const token = await ensureValidAccessToken();
   if (!token) return null;
 
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/ws/ticket`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      credentials: 'include',
-    });
+    const res = await apiFetch('/api/v1/ws/ticket', { method: 'POST' });
     if (!res.ok) return null;
     const data = await res.json();
     return data.ticket || null;
@@ -53,18 +32,14 @@ export async function getWsTicket(): Promise<string | null> {
 /**
  * Join the matching queue ('random' or 'interest').
  */
-export async function joinMatchingQueue(mode: MatchingMode): Promise<{ success: boolean; detail?: string }> {
-  const token = getAccessToken();
-  if (!token) throw new Error('Not authenticated');
-
-  const res = await fetch(`${API_BASE_URL}/api/v1/matching/join`, {
+export async function joinMatchingQueue(
+  mode: MatchingMode,
+  topic?: string
+): Promise<{ success: boolean; detail?: string }> {
+  const res = await apiFetch('/api/v1/matching/join', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    credentials: 'include',
-    body: JSON.stringify({ mode }),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode, ...(topic ? { topic } : {}) }),
   });
 
   if (!res.ok) {
@@ -80,17 +55,10 @@ export async function joinMatchingQueue(mode: MatchingMode): Promise<{ success: 
  * Leave the matching queue.
  */
 export async function cancelMatchingQueue(): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
+  if (!getAccessToken()) return false;
 
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/matching/cancel`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      credentials: 'include',
-    });
+    const res = await apiFetch('/api/v1/matching/cancel', { method: 'POST' });
     return res.ok;
   } catch {
     return false;
@@ -101,17 +69,10 @@ export async function cancelMatchingQueue(): Promise<boolean> {
  * Fetch current matching queue / proposal status.
  */
 export async function getMatchStatus(): Promise<any> {
-  const token = getAccessToken();
-  if (!token) return { status: 'IDLE' };
+  if (!getAccessToken()) return { status: 'IDLE' };
 
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/matching/status`, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      credentials: 'include',
-    });
+    const res = await apiFetch('/api/v1/matching/status', { method: 'GET' });
     if (!res.ok) return { status: 'IDLE' };
     return await res.json();
   } catch {
@@ -123,15 +84,8 @@ export async function getMatchStatus(): Promise<any> {
  * Accept an active match proposal.
  */
 export async function acceptMatchProposal(matchId: string): Promise<any> {
-  const token = getAccessToken();
-  if (!token) throw new Error('Not authenticated');
-
-  const res = await fetch(`${API_BASE_URL}/api/v1/matching/${matchId}/accept`, {
+  const res = await apiFetch(`/api/v1/matching/${matchId}/accept`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-    credentials: 'include',
   });
 
   if (!res.ok) {
@@ -145,17 +99,12 @@ export async function acceptMatchProposal(matchId: string): Promise<any> {
 /**
  * Decline an active match proposal.
  */
-export async function rejectMatchProposal(matchId: string): Promise<any> {
-  const token = getAccessToken();
-  if (!token) return false;
+export async function rejectMatchProposal(matchId: string): Promise<boolean> {
+  if (!getAccessToken()) return false;
 
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/matching/${matchId}/reject`, {
+    const res = await apiFetch(`/api/v1/matching/${matchId}/reject`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      credentials: 'include',
     });
     return res.ok;
   } catch {
@@ -167,19 +116,12 @@ export async function rejectMatchProposal(matchId: string): Promise<any> {
  * Fetch match history.
  */
 export async function getMatchHistory(limit = 20, offset = 0): Promise<any> {
-  const token = getAccessToken();
-  if (!token) return { items: [], count: 0 };
+  if (!getAccessToken()) return { items: [], count: 0 };
 
   try {
-    const res = await fetch(
-      `${API_BASE_URL}/api/v1/matching/history?limit=${limit}&offset=${offset}`,
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        credentials: 'include',
-      }
+    const res = await apiFetch(
+      `/api/v1/matching/history?limit=${limit}&offset=${offset}`,
+      { method: 'GET' }
     );
     if (!res.ok) return { items: [], count: 0 };
     return await res.json();
@@ -191,34 +133,52 @@ export async function getMatchHistory(limit = 20, offset = 0): Promise<any> {
 // ── WebSocket Matching Client ─────────────────────────────────────────────────
 
 export type MatchingEventListener = (event: any) => void;
+export type MatchingConnectionListener = (connected: boolean) => void;
 
 class MatchingWebSocketManager {
   private ws: WebSocket | null = null;
+  private isConnecting = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectAttempts = 0;
   private isExplicitlyClosed = false;
   private listeners: Set<MatchingEventListener> = new Set();
+  private connectionListeners: Set<MatchingConnectionListener> = new Set();
 
   public async connect(): Promise<void> {
-    const token = getAccessToken();
-    if (!token) return;
-
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (
+      this.isConnecting ||
+      (this.ws &&
+        (this.ws.readyState === WebSocket.OPEN ||
+          this.ws.readyState === WebSocket.CONNECTING))
+    ) {
       return;
     }
 
-    this.isExplicitlyClosed = false;
+    const token = await ensureValidAccessToken();
+    if (!token) return;
 
-    // Prefer short-lived ticket to prevent token exposure in URL
-    const ticket = await getWsTicket();
-    const wsUrl = ticket
-      ? `${WS_BASE_URL}/api/v1/ws/matching?ticket=${encodeURIComponent(ticket)}`
-      : `${WS_BASE_URL}/api/v1/ws/matching?token=${encodeURIComponent(token)}`;
+    this.isExplicitlyClosed = false;
+    this.isConnecting = true;
 
     try {
+      const ticket = await getWsTicket();
+      if (this.isExplicitlyClosed) {
+        this.isConnecting = false;
+        return;
+      }
+
+      const wsUrl = ticket
+        ? `${WS_BASE_URL}/api/v1/ws/matching?ticket=${encodeURIComponent(ticket)}`
+        : `${WS_BASE_URL}/api/v1/ws/matching?token=${encodeURIComponent(token)}`;
+
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
-        // Connected
+        this.isConnecting = false;
+        this.reconnectAttempts = 0;
+        this.startHeartbeat();
+        this.notifyConnection(true);
       };
 
       this.ws.onmessage = (event: MessageEvent) => {
@@ -231,21 +191,53 @@ class MatchingWebSocketManager {
       };
 
       this.ws.onclose = () => {
-        if (!this.isExplicitlyClosed) {
-          this.reconnectTimer = setTimeout(() => this.connect(), 4000);
-        }
+        this.isConnecting = false;
+        this.ws = null;
+        this.stopHeartbeat();
+        this.notifyConnection(false);
+        this.scheduleReconnect();
       };
 
       this.ws.onerror = () => {
         // Handled via onclose
       };
     } catch {
-      // Connect error handled
+      this.isConnecting = false;
+      this.scheduleReconnect();
     }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'ping' }));
+      }
+    }, 25000);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.isExplicitlyClosed) return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 15000);
+    this.reconnectAttempts += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.connect();
+    }, delay);
   }
 
   public disconnect(): void {
     this.isExplicitlyClosed = true;
+    this.isConnecting = false;
+    this.reconnectAttempts = 0;
+    this.stopHeartbeat();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -254,6 +246,7 @@ class MatchingWebSocketManager {
       this.ws.close();
       this.ws = null;
     }
+    this.notifyConnection(false);
   }
 
   public onEvent(listener: MatchingEventListener): () => void {
@@ -261,10 +254,25 @@ class MatchingWebSocketManager {
     return () => this.listeners.delete(listener);
   }
 
+  public onConnectionChange(listener: MatchingConnectionListener): () => void {
+    this.connectionListeners.add(listener);
+    return () => this.connectionListeners.delete(listener);
+  }
+
   private emit(eventData: any): void {
     this.listeners.forEach((fn) => {
       try {
         fn(eventData);
+      } catch {
+        // Listener error swallowed
+      }
+    });
+  }
+
+  private notifyConnection(connected: boolean): void {
+    this.connectionListeners.forEach((fn) => {
+      try {
+        fn(connected);
       } catch {
         // Listener error swallowed
       }

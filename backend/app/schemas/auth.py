@@ -68,6 +68,7 @@ class RegisterResponse(BaseModel):
     email: str
     display_name: str
     role: str
+    access_token: str = ""
 
     model_config = {"from_attributes": True}
 
@@ -146,5 +147,29 @@ class UserMeResponse(BaseModel):
     default_matching_mode: str
     notify_connection_requests: bool
     notify_messages: bool
+    interests: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    languages: list[str] = Field(default_factory=list)
+
+    @field_validator("interests", mode="before")
+    @classmethod
+    def _extract_interests(cls, value):
+        if not value:
+            return []
+        return [getattr(item, "interest", item) for item in value]
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def _extract_skills(cls, value):
+        if not value:
+            return []
+        return [getattr(item, "skill", item) for item in value]
+
+    @field_validator("languages", mode="before")
+    @classmethod
+    def _extract_languages(cls, value):
+        if not value:
+            return []
+        return [getattr(item, "language", item) for item in value]
 
     model_config = {"from_attributes": True}

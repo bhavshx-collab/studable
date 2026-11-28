@@ -112,28 +112,75 @@ def refresh_token_expiry() -> datetime:
 
 # ── Cookie helpers ─────────────────────────────────────────────────────────────
 
-def set_refresh_cookie(response: Any, raw_token: str) -> None:
+def _cookie_security_params(request: Request | None = None) -> tuple[bool, str]:
+    """
+    Determine (secure, samesite) flags for the refresh cookie.
+
+    - Over HTTPS (e.g. Railway production with TLS terminated at proxy):
+      uses Secure=True and SameSite='none' when cross-origin (Vercel -> Railway)
+      or in production so browsers transmit cookies on fetch(..., credentials='include').
+    - Over plain HTTP (local dev / pytest TestClient):
+      uses Secure=False and SameSite='lax' so HTTP localhost/TestClient works cleanly.
+    """
+    if request is not None:
+        proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        origin = (request.headers.get("origin") or "").strip().lower()
+        host = (request.headers.get("host") or "").strip().lower()
+        is_local_host = (request.url.hostname or "") in ("localhost", "127.0.0.1", "testserver", "test")
+        is_https = (
+            request.url.scheme == "https"
+            or proto == "https"
+            or origin.startswith("https://")
+            or (settings.is_production and not is_local_host)
+        )
+        is_cross_origin = bool(origin and host and not origin.endswith(f"://{host}"))
+    else:
+        is_https = settings.is_production
+        is_cross_origin = settings.is_production
+
+    if is_https:
+        secure = True
+        samesite = "none" if (is_cross_origin or settings.is_production) else settings.REFRESH_COOKIE_SAMESITE
+    else:
+        secure = bool(settings.REFRESH_COOKIE_SECURE)
+        samesite = settings.REFRESH_COOKIE_SAMESITE
+        # Browsers reject SameSite=None without Secure=True over HTTP
+        if samesite.lower() == "none" and not secure:
+            samesite = "lax"
+
+    return secure, samesite.lower()
+
+
+def set_refresh_cookie(
+    response: Any,
+    raw_token: str,
+    request: Request | None = None,
+) -> None:
     """Write the refresh token into an HttpOnly cookie on *response*."""
-    from datetime import timedelta
+    secure, samesite = _cookie_security_params(request)
 
     response.set_cookie(
         key=settings.REFRESH_COOKIE_NAME,
         value=raw_token,
         httponly=True,
-        secure=settings.REFRESH_COOKIE_SECURE,
-        samesite=settings.REFRESH_COOKIE_SAMESITE,
+        secure=secure,
+        samesite=samesite,
         max_age=int(timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS).total_seconds()),
         path="/",
     )
 
 
-def clear_refresh_cookie(response: Any) -> None:
-    """Remove the refresh token cookie from *response*."""
+def clear_refresh_cookie(
+    response: Any,
+    request: Request | None = None,
+) -> None:
+    """Remove the refresh token cookie from *response* with matching attributes."""
+    secure, samesite = _cookie_security_params(request)
     response.delete_cookie(
         key=settings.REFRESH_COOKIE_NAME,
         httponly=True,
-        secure=settings.REFRESH_COOKIE_SECURE,
-        samesite=settings.REFRESH_COOKIE_SAMESITE,
+        secure=secure,
+        samesite=samesite,
         path="/",
     )
 

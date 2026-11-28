@@ -3,31 +3,20 @@
  *
  * REST client and WebSocket manager for:
  * - 1-on-1 conversations & chat messages
- * - Typing indicators & read receipts
+ * - Typing indicators & delivery/read receipts
  * - User blocking & reporting
  * - Admin moderation API
  */
 
-import { ChatMessage, ModerationReport, PlatformMetrics, UserProfile } from '../types/domain';
-import { getAccessToken } from './authApi';
-import { getWsTicket } from './matchingService';
-
-const getApiBaseUrl = (): string => {
-  if (typeof process !== 'undefined' && process.env?.BACKEND_URL) {
-    return process.env.BACKEND_URL.replace(/\/$/, '');
-  }
-  if (import.meta.env.VITE_API_URL) {
-    return import.meta.env.VITE_API_URL.replace(/\/$/, '');
-  }
-  return '';
-};
-
-const API_BASE_URL = getApiBaseUrl();
-const WS_BASE_URL = API_BASE_URL
-  ? API_BASE_URL.replace(/^http/, 'ws')
-  : (typeof window !== 'undefined'
-      ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
-      : 'ws://localhost:8000');
+import type {
+  ChatMessage,
+  ModerationReport,
+  PlatformMetrics,
+  UserProfile,
+} from '../types/domain';
+import { buildApiUrl, WS_BASE_URL } from './apiConfig.ts';
+import { apiFetch, ensureValidAccessToken, getAccessToken } from './authApi.ts';
+import { getWsTicket } from './matchingService.ts';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -40,6 +29,7 @@ export interface BackendConversation {
   status: 'active' | 'ended';
   created_at: string;
   ended_at?: string | null;
+  peer?: UserProfile | null;
 }
 
 export interface BackendMessage {
@@ -49,16 +39,30 @@ export interface BackendMessage {
   content: string;
   status: 'sent' | 'delivered' | 'read';
   created_at: string;
+  client_message_id?: string;
 }
 
 export type MessagingEventHandler = (event: any) => void;
+export type MessagingConnectionHandler = (connected: boolean) => void;
+
+export function formatMessageTimestamp(isoString?: string): string {
+  if (!isoString) {
+    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return isoString;
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
 
 // ── WebSocket Manager ────────────────────────────────────────────────────────
 
 class MessagingWebSocketManager {
   private ws: WebSocket | null = null;
   private isConnecting = false;
+  private isExplicitlyClosed = false;
+  private reconnectAttempts = 0;
   private listeners = new Set<MessagingEventHandler>();
+  private connectionListeners = new Set<MessagingConnectionHandler>();
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -67,6 +71,17 @@ class MessagingWebSocketManager {
     return () => {
       this.listeners.delete(handler);
     };
+  }
+
+  public onConnectionChange(handler: MessagingConnectionHandler): () => void {
+    this.connectionListeners.add(handler);
+    return () => {
+      this.connectionListeners.delete(handler);
+    };
+  }
+
+  public isConnected(): boolean {
+    return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
   }
 
   private emit(event: any): void {
@@ -79,29 +94,50 @@ class MessagingWebSocketManager {
     });
   }
 
+  private notifyConnection(connected: boolean): void {
+    this.connectionListeners.forEach((listener) => {
+      try {
+        listener(connected);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
   public async connect(): Promise<void> {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN ||
+        this.ws.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
     if (this.isConnecting) return;
+
+    const token = await ensureValidAccessToken();
+    if (!token) return;
+
+    this.isExplicitlyClosed = false;
     this.isConnecting = true;
 
     try {
       const ticket = await getWsTicket();
-      const wsUrl = ticket
-        ? `${WS_BASE_URL}/api/v1/ws/messaging?ticket=${encodeURIComponent(ticket)}`
-        : null;
-
-      if (!wsUrl) {
+      if (this.isExplicitlyClosed) {
         this.isConnecting = false;
         return;
       }
+
+      const wsUrl = ticket
+        ? `${WS_BASE_URL}/api/v1/ws/messaging?ticket=${encodeURIComponent(ticket)}`
+        : `${WS_BASE_URL}/api/v1/ws/messaging?token=${encodeURIComponent(token)}`;
 
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
         this.isConnecting = false;
+        this.reconnectAttempts = 0;
         this.startHeartbeat();
+        this.notifyConnection(true);
       };
 
       this.ws.onmessage = (ev) => {
@@ -114,41 +150,60 @@ class MessagingWebSocketManager {
       };
 
       this.ws.onclose = () => {
+        this.ws = null;
         this.cleanup();
+        this.notifyConnection(false);
         this.scheduleReconnect();
       };
 
       this.ws.onerror = () => {
-        this.cleanup();
+        // Handled cleanly in onclose
       };
     } catch {
       this.cleanup();
+      this.notifyConnection(false);
+      this.scheduleReconnect();
     }
   }
 
-  public send(data: object): void {
+  public send(data: object): boolean {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(data));
+      return true;
     }
+    return false;
   }
 
-  public sendMessage(conversationId: string, content: string): void {
-    this.send({
+  public sendMessage(
+    conversationId: string,
+    content: string,
+    clientMessageId?: string
+  ): boolean {
+    return this.send({
       type: 'message.send',
       conversation_id: conversationId,
       content,
+      ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
     });
   }
 
-  public sendTyping(conversationId: string, isTyping: boolean): void {
-    this.send({
+  public markDelivered(conversationId: string, messageId: string): boolean {
+    return this.send({
+      type: 'message.delivered',
+      conversation_id: conversationId,
+      message_id: messageId,
+    });
+  }
+
+  public sendTyping(conversationId: string, isTyping: boolean): boolean {
+    return this.send({
       type: isTyping ? 'typing.start' : 'typing.stop',
       conversation_id: conversationId,
     });
   }
 
-  public markRead(conversationId: string): void {
-    this.send({
+  public markRead(conversationId: string): boolean {
+    return this.send({
       type: 'message.read',
       conversation_id: conversationId,
     });
@@ -162,10 +217,13 @@ class MessagingWebSocketManager {
   }
 
   private scheduleReconnect(): void {
+    if (this.isExplicitlyClosed) return;
     if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
+    const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 15000);
+    this.reconnectAttempts += 1;
     this.reconnectTimeout = setTimeout(() => {
       this.connect();
-    }, 5000);
+    }, delay);
   }
 
   private cleanup(): void {
@@ -177,6 +235,8 @@ class MessagingWebSocketManager {
   }
 
   public disconnect(): void {
+    this.isExplicitlyClosed = true;
+    this.reconnectAttempts = 0;
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
@@ -186,6 +246,7 @@ class MessagingWebSocketManager {
       this.ws.close();
       this.ws = null;
     }
+    this.notifyConnection(false);
   }
 }
 
@@ -194,14 +255,14 @@ export const messagingWs = new MessagingWebSocketManager();
 // ── REST API Functions ────────────────────────────────────────────────────────
 
 export async function getConversationsApi(): Promise<BackendConversation[]> {
-  const token = getAccessToken();
-  if (!token) return [];
-  const res = await fetch(`${API_BASE_URL}/api/v1/conversations`, {
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  if (!res.ok) return [];
-  return res.json();
+  if (!getAccessToken()) return [];
+  try {
+    const res = await apiFetch('/api/v1/conversations', { method: 'GET' });
+    if (!res.ok) return [];
+    return res.json();
+  } catch {
+    return [];
+  }
 }
 
 export async function getConversationMessagesApi(
@@ -209,71 +270,106 @@ export async function getConversationMessagesApi(
   limit = 50,
   before?: string
 ): Promise<ChatMessage[]> {
-  const token = getAccessToken();
-  if (!token) return [];
-  const url = new URL(`${API_BASE_URL}/api/v1/conversations/${conversationId}/messages`);
-  url.searchParams.set('limit', String(limit));
-  if (before) url.searchParams.set('before', before);
-
-  const res = await fetch(url.toString(), {
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  if (!res.ok) return [];
-  const rows: BackendMessage[] = await res.json();
-  return rows.map((r) => ({
-    id: r.id,
-    conversationId: r.conversation_id,
-    senderId: r.sender_id || '',
-    content: r.content,
-    createdAt: r.created_at,
-    status: r.status,
-  }));
+  if (!getAccessToken() || !conversationId) return [];
+  try {
+    const url = buildApiUrl(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
+      { limit, before }
+    );
+    const res = await apiFetch(url, { method: 'GET' });
+    if (!res.ok) return [];
+    const rows: BackendMessage[] = await res.json();
+    return rows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      senderId: r.sender_id || '',
+      content: r.content,
+      createdAt: formatMessageTimestamp(r.created_at),
+      status: r.status,
+    }));
+  } catch {
+    return [];
+  }
 }
 
-export async function sendMessageApi(conversationId: string, content: string): Promise<ChatMessage | null> {
-  const token = getAccessToken();
-  if (!token) return null;
-  const res = await fetch(`${API_BASE_URL}/api/v1/conversations/${conversationId}/messages`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ content }),
-    credentials: 'include',
-  });
-  if (!res.ok) return null;
-  const r: BackendMessage = await res.json();
-  return {
-    id: r.id,
-    conversationId: r.conversation_id,
-    senderId: r.sender_id || '',
-    content: r.content,
-    createdAt: r.created_at,
-    status: r.status,
-  };
+export async function sendMessageApi(
+  conversationId: string,
+  content: string,
+  clientMessageId?: string
+): Promise<ChatMessage | null> {
+  if (!getAccessToken() || !conversationId) return null;
+  try {
+    const res = await apiFetch(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content,
+          ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+        }),
+      }
+    );
+    if (!res.ok) return null;
+    const r: BackendMessage = await res.json();
+    return {
+      id: r.id,
+      conversationId: r.conversation_id,
+      senderId: r.sender_id || '',
+      content: r.content,
+      createdAt: formatMessageTimestamp(r.created_at),
+      status: r.status,
+      clientMessageId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function markConversationReadApi(conversationId: string): Promise<void> {
+  if (!getAccessToken() || !conversationId) return;
+  try {
+    await apiFetch(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/read`,
+      { method: 'POST' }
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export async function markMessageDeliveredApi(
+  conversationId: string,
+  messageId: string
+): Promise<void> {
+  if (!getAccessToken() || !conversationId || !messageId) return;
+  try {
+    await apiFetch(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/delivered`,
+      { method: 'POST' }
+    );
+  } catch {
+    // ignore
+  }
 }
 
 export async function endConversationApi(conversationId: string): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
-  const res = await fetch(`${API_BASE_URL}/api/v1/conversations/${conversationId}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  return res.ok;
+  if (!getAccessToken() || !conversationId) return false;
+  try {
+    const res = await apiFetch(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}`,
+      { method: 'DELETE' }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function getUnreadCountApi(): Promise<number> {
-  const token = getAccessToken();
-  if (!token) return 0;
+  if (!getAccessToken()) return 0;
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/conversations/unread-count`, {
-      headers: { Authorization: `Bearer ${token}` },
-      credentials: 'include',
-    });
+    const res = await apiFetch('/api/v1/conversations/unread-count', { method: 'GET' });
     if (!res.ok) return 0;
     const data = await res.json();
     return data.unread_count ?? 0;
@@ -285,25 +381,27 @@ export async function getUnreadCountApi(): Promise<number> {
 // ── Safety & Moderation API ──────────────────────────────────────────────────
 
 export async function blockUserApi(userId: string): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
-  const res = await fetch(`${API_BASE_URL}/api/v1/users/${userId}/block`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  return res.ok;
+  if (!getAccessToken()) return false;
+  try {
+    const res = await apiFetch(`/api/v1/users/${encodeURIComponent(userId)}/block`, {
+      method: 'POST',
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function unblockUserApi(userId: string): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
-  const res = await fetch(`${API_BASE_URL}/api/v1/users/${userId}/block`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  return res.ok;
+  if (!getAccessToken()) return false;
+  try {
+    const res = await apiFetch(`/api/v1/users/${encodeURIComponent(userId)}/block`, {
+      method: 'DELETE',
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function reportUserApi(
@@ -312,125 +410,126 @@ export async function reportUserApi(
   details?: string,
   conversationId?: string
 ): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
-  const res = await fetch(`${API_BASE_URL}/api/v1/users/${userId}/report`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ reason, details, conversation_id: conversationId }),
-    credentials: 'include',
-  });
-  return res.ok;
+  if (!getAccessToken()) return false;
+  try {
+    const res = await apiFetch(`/api/v1/users/${encodeURIComponent(userId)}/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason, details, conversation_id: conversationId }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
-export async function updatePrivacyApi(showOnlineStatus?: boolean, allowRandomDiscovery?: boolean): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
-  const res = await fetch(`${API_BASE_URL}/api/v1/users/me/privacy`, {
-    method: 'PATCH',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      show_online_status: showOnlineStatus,
-      allow_random_discovery: allowRandomDiscovery,
-    }),
-    credentials: 'include',
-  });
-  return res.ok;
+export async function updatePrivacyApi(
+  showOnlineStatus?: boolean,
+  allowRandomDiscovery?: boolean
+): Promise<boolean> {
+  if (!getAccessToken()) return false;
+  try {
+    const res = await apiFetch('/api/v1/users/me/privacy', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        show_online_status: showOnlineStatus,
+        allow_random_discovery: allowRandomDiscovery,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function deleteAccountApi(): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
-  const res = await fetch(`${API_BASE_URL}/api/v1/users/me`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  return res.ok;
+  if (!getAccessToken()) return false;
+  try {
+    const res = await apiFetch('/api/v1/users/me', { method: 'DELETE' });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 // ── Admin API ────────────────────────────────────────────────────────────────
 
 export async function getAdminReportsApi(): Promise<ModerationReport[]> {
-  const token = getAccessToken();
-  if (!token) return [];
-  const res = await fetch(`${API_BASE_URL}/api/v1/admin/reports`, {
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  if (!res.ok) return [];
-  const rows = await res.json();
-  return rows.map((r: any) => ({
-    id: r.id,
-    reportedUserId: r.reported_user_id || '',
-    reportedUserName: r.reported_user_id || 'User',
-    reporterId: r.reporter_id || '',
-    reason: r.reason,
-    details: r.details || '',
-    status: r.status,
-    createdAt: r.created_at,
-  }));
+  if (!getAccessToken()) return [];
+  try {
+    const res = await apiFetch('/api/v1/admin/reports', { method: 'GET' });
+    if (!res.ok) return [];
+    const rows = await res.json();
+    return rows.map((r: any) => ({
+      id: r.id,
+      reportedUserId: r.reported_user_id || '',
+      reportedUserName: r.reported_user_id || 'User',
+      reporterId: r.reporter_id || '',
+      reason: r.reason,
+      details: r.details || '',
+      status: r.status,
+      createdAt: r.created_at,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export async function resolveReportApi(
   reportId: string,
   action: 'resolved_warned' | 'resolved_suspended' | 'dismissed'
 ): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
-  const res = await fetch(`${API_BASE_URL}/api/v1/admin/reports/${reportId}/resolve`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ action }),
-    credentials: 'include',
-  });
-  return res.ok;
+  if (!getAccessToken()) return false;
+  try {
+    const res = await apiFetch(`/api/v1/admin/reports/${encodeURIComponent(reportId)}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function suspendUserApi(userId: string): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
-  const res = await fetch(`${API_BASE_URL}/api/v1/admin/users/${userId}/suspend`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  return res.ok;
+  if (!getAccessToken()) return false;
+  try {
+    const res = await apiFetch(`/api/v1/admin/users/${encodeURIComponent(userId)}/suspend`, {
+      method: 'POST',
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function unsuspendUserApi(userId: string): Promise<boolean> {
-  const token = getAccessToken();
-  if (!token) return false;
-  const res = await fetch(`${API_BASE_URL}/api/v1/admin/users/${userId}/suspend`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  return res.ok;
+  if (!getAccessToken()) return false;
+  try {
+    const res = await apiFetch(`/api/v1/admin/users/${encodeURIComponent(userId)}/suspend`, {
+      method: 'DELETE',
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function getAdminMetricsApi(): Promise<PlatformMetrics | null> {
-  const token = getAccessToken();
-  if (!token) return null;
-  const res = await fetch(`${API_BASE_URL}/api/v1/admin/metrics`, {
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'include',
-  });
-  if (!res.ok) return null;
-  const m = await res.json();
-  return {
-    totalRegisteredUsers: m.total_users,
-    activeUsers24h: m.total_users,
-    totalMatches: m.total_matches,
-    totalConversations: m.total_conversations,
-  };
+  if (!getAccessToken()) return null;
+  try {
+    const res = await apiFetch('/api/v1/admin/metrics', { method: 'GET' });
+    if (!res.ok) return null;
+    const m = await res.json();
+    return {
+      totalRegisteredUsers: m.total_users,
+      activeUsers24h: m.total_users,
+      totalMatches: m.total_matches,
+      totalConversations: m.total_conversations,
+    };
+  } catch {
+    return null;
+  }
 }

@@ -89,7 +89,8 @@ export interface ChatMessage {
   senderId: string;
   content: string;
   createdAt: string;
-  status?: 'sent' | 'delivered' | 'read';
+  status?: 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+  clientMessageId?: string;
 }
 
 export interface ConnectionRecord {

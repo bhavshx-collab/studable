@@ -2,14 +2,15 @@
  * Studable — Root Application
  *
  * Authentication & Session Management:
- * - On mount, attempts to restore a session via the refresh-token cookie.
- * - All private routes (dashboard, profile, etc.) require a verified session.
- * - Unauthenticated users are redirected to /login.
- * - No mock user data or fallback identities are used in production paths.
- * - currentUser is always null until confirmed by GET /api/v1/auth/me.
+ * - On mount, verifies session via refreshApi() + GET /api/v1/auth/me.
+ * - All private routes require a verified session and redirect to /login otherwise.
+ * - Protected routes never render before session verification finishes.
+ * - Real-time WebSockets (presence, matching, messaging) connect after authentication
+ *   using short-lived single-use tickets and auto-reconnect on transient drops.
+ * - Conversations & messages are keyed by their real PostgreSQL conversation UUID.
  */
 
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { AppShell, AppRoute } from './components/layout/AppShell';
 import {
   AudiencePreference,
@@ -17,7 +18,6 @@ import {
   OwnAccountSettings,
   UserProfile,
 } from './types/domain';
-import { POPULAR_TOPICS } from './data/prototypeMocks';
 import { LandingPage } from './pages/LandingPage';
 import { AuthOnboardingPage } from './pages/AuthOnboardingPage';
 import { DashboardPage, DashboardRightPanel } from './pages/DashboardPage';
@@ -32,20 +32,25 @@ import { StateView } from './components/ui/StateView';
 import { BrowserRouter, useRouter } from './router/Router';
 import { AdminGuard } from './router/AdminGuard';
 import {
-  getMeApi,
-  logoutApi,
-  refreshApi,
   getAccessToken,
+  getMeFullApi,
+  logoutApi,
+  onSessionExpired,
+  refreshApi,
+  updateProfileApi,
 } from './services/authApi';
 import { getLiveOnlineCount, presenceWs } from './services/presenceService';
 import { matchingWs } from './services/matchingService';
 import {
   blockUserApi,
   endConversationApi,
+  formatMessageTimestamp,
   getConversationMessagesApi,
   getConversationsApi,
+  markConversationReadApi,
   messagingWs,
   reportUserApi,
+  sendMessageApi,
 } from './services/messagingService';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -65,7 +70,59 @@ const PRIVATE_ROUTES: AppRoute[] = [
 
 const VALID_APP_ROUTES: AppRoute[] = [...PRIVATE_ROUTES];
 
-// ── Splash / Loading Screen ───────────────────────────────────────────────────
+function generateClientMessageId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Reconcile incoming or server-fetched messages with local optimistic state.
+ * Matches by server `id` OR `clientMessageId` so no duplicates appear.
+ */
+function upsertMessage(existing: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
+  const byIdIdx = existing.findIndex((m) => m.id === incoming.id);
+  if (byIdIdx >= 0) {
+    const next = [...existing];
+    next[byIdIdx] = { ...next[byIdIdx], ...incoming };
+    return next;
+  }
+
+  if (incoming.clientMessageId) {
+    const byClientIdx = existing.findIndex(
+      (m) =>
+        m.clientMessageId === incoming.clientMessageId ||
+        m.id === incoming.clientMessageId
+    );
+    if (byClientIdx >= 0) {
+      const next = [...existing];
+      next[byClientIdx] = incoming;
+      return next;
+    }
+  }
+
+  return [...existing, incoming];
+}
+
+function mergeMessageHistory(
+  existing: ChatMessage[],
+  serverMessages: ChatMessage[]
+): ChatMessage[] {
+  let merged = [...serverMessages];
+  // Preserve any pending/failed local optimistic messages not yet on server
+  for (const localMsg of existing) {
+    if (localMsg.status === 'sending' || localMsg.status === 'failed') {
+      const alreadyPresent = merged.some((s) => s.id === localMsg.id);
+      if (!alreadyPresent) {
+        merged.push(localMsg);
+      }
+    }
+  }
+  return merged;
+}
+
+// ── Helpers / Guards ──────────────────────────────────────────────────────────
 
 function AuthLoadingScreen() {
   return (
@@ -76,14 +133,20 @@ function AuthLoadingScreen() {
   );
 }
 
+function Redirect({ to, replace = true }: { to: string; replace?: boolean }) {
+  const { navigate } = useRouter();
+  useEffect(() => {
+    navigate(to, { replace });
+  }, [navigate, to, replace]);
+  return <AuthLoadingScreen />;
+}
+
 // ── Main App Routes ───────────────────────────────────────────────────────────
 
 function AppRoutes() {
   const { pathname, searchParams, navigate } = useRouter();
 
   // ── Auth state ─────────────────────────────────────────────────────────────
-  // null means "not yet determined" (pending) or "not logged in" (unauthenticated).
-  // Always starts null — never pre-populated with mock data.
   const [authStatus, setAuthStatus] = useState<AuthStatus>('pending');
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [accountSettings, setAccountSettings] = useState<OwnAccountSettings>({
@@ -98,18 +161,33 @@ function AppRoutes() {
     notifyMessages: true,
   });
 
-  // ── App data (all empty until fetched from backend) ────────────────────────
-  const [messagesByPeer, setMessagesByPeer] = useState<Record<string, ChatMessage[]>>({});
+  // ── Messaging & Conversation State (keyed by real conversation UUID) ───────
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [activeChatPeer, setActiveChatPeer] = useState<UserProfile | null>(null);
+  const [activeChatTopic, setActiveChatTopic] = useState('');
+  const [messagesByConversation, setMessagesByConversation] = useState<
+    Record<string, ChatMessage[]>
+  >({});
+  const [typingByConversation, setTypingByConversation] = useState<
+    Record<string, boolean>
+  >({});
+  const [endedConversations, setEndedConversations] = useState<Record<string, boolean>>({});
   const [liveOnlineCount, setLiveOnlineCount] = useState<number | null>(null);
 
   // ── Navigation state ───────────────────────────────────────────────────────
   const [lobbyAudience, setLobbyAudience] = useState<AudiencePreference>('Anyone');
   const [lobbyTopic, setLobbyTopic] = useState('Building reliable real-world AI products');
-  const [activeChatPeer, setActiveChatPeer] = useState<UserProfile | null>(null);
-  const [activeChatTopic, setActiveChatTopic] = useState('');
   const [inspectedPeer, setInspectedPeer] = useState<UserProfile | null>(null);
 
-  // ── Helpers ────────────────────────────────────────────────────────────────
+  // Refs for real-time WebSocket event handlers (prevents stale closures)
+  const currentUserRef = useRef<UserProfile | null>(null);
+  currentUserRef.current = currentUser;
+  const activeConversationIdRef = useRef<string | null>(null);
+  activeConversationIdRef.current = activeConversationId;
+  const pathnameRef = useRef<string>(pathname);
+  pathnameRef.current = pathname;
+
+  // ── WebSocket lifecycle helpers ────────────────────────────────────────────
 
   const connectRealTimeServices = useCallback(() => {
     presenceWs.connect();
@@ -123,46 +201,72 @@ function AppRoutes() {
     messagingWs.disconnect();
   }, []);
 
-  const hydrateUser = useCallback(async (profile: UserProfile) => {
-    setCurrentUser(profile);
-    setAuthStatus('authenticated');
-    setMessagesByPeer({});
-    connectRealTimeServices();
+  const syncConversationMessages = useCallback(async (conversationId: string) => {
+    if (!conversationId) return;
+    const msgs = await getConversationMessagesApi(conversationId);
+    setMessagesByConversation((prev) => ({
+      ...prev,
+      [conversationId]: mergeMessageHistory(prev[conversationId] ?? [], msgs),
+    }));
+  }, []);
 
-    // Fetch live online count
-    getLiveOnlineCount().then((count) => {
-      if (count !== null) setLiveOnlineCount(count);
-    });
-
-    // Hydrate conversations from backend
-    const convs = await getConversationsApi().catch(() => []);
-    for (const c of convs) {
-      const peerId =
-        c.participant_a === profile.id ? c.participant_b : c.participant_a;
-      if (peerId) {
-        getConversationMessagesApi(c.id).then((msgs) => {
-          if (msgs.length > 0) {
-            setMessagesByPeer((prev) => ({ ...prev, [peerId]: msgs }));
-          }
-        });
+  const hydrateUser = useCallback(
+    async (profile: UserProfile, settings?: OwnAccountSettings) => {
+      setCurrentUser(profile);
+      currentUserRef.current = profile;
+      if (settings) {
+        setAccountSettings(settings);
       }
-    }
-  }, [connectRealTimeServices]);
+      setAuthStatus('authenticated');
+      connectRealTimeServices();
 
-  // ── Session restore on app mount ──────────────────────────────────────────
-  // Attempts silent refresh using the HttpOnly cookie. If the refresh cookie
-  // is absent or expired, the user is treated as unauthenticated.
+      getLiveOnlineCount().then((count) => {
+        if (count !== null) setLiveOnlineCount(count);
+      });
+
+      // Restore active conversation & message history from PostgreSQL
+      const convs = await getConversationsApi();
+      const activeConv = convs.find((c) => c.status === 'active');
+
+      if (activeConv) {
+        setActiveConversationId(activeConv.id);
+        activeConversationIdRef.current = activeConv.id;
+        setActiveChatTopic(activeConv.topic || 'Matched Conversation');
+        setEndedConversations((prev) => ({ ...prev, [activeConv.id]: false }));
+        if (activeConv.peer) {
+          setActiveChatPeer(activeConv.peer);
+        }
+        await syncConversationMessages(activeConv.id);
+      }
+    },
+    [connectRealTimeServices, syncConversationMessages]
+  );
+
+  const clearAuthState = useCallback(() => {
+    disconnectRealTimeServices();
+    setCurrentUser(null);
+    currentUserRef.current = null;
+    setAuthStatus('unauthenticated');
+    setMessagesByConversation({});
+    setTypingByConversation({});
+    setEndedConversations({});
+    setActiveConversationId(null);
+    activeConversationIdRef.current = null;
+    setActiveChatPeer(null);
+    setLiveOnlineCount(null);
+  }, [disconnectRealTimeServices]);
+
+  // ── Session restore + Global WS Subscriptions on Mount ────────────────────
   useEffect(() => {
     let mounted = true;
 
     const restoreSession = async () => {
       try {
-        await refreshApi();         // sets in-memory access token
-        const profile = await getMeApi();
+        await refreshApi(); // single-flight cookie rotation -> sets in-memory access token
+        const { profile, settings } = await getMeFullApi();
         if (!mounted) return;
-        await hydrateUser(profile);
+        await hydrateUser(profile, settings);
       } catch {
-        // No valid session — go to unauthenticated state
         if (mounted) {
           setAuthStatus('unauthenticated');
           setCurrentUser(null);
@@ -172,7 +276,12 @@ function AppRoutes() {
 
     restoreSession();
 
-    // Poll online count every 30 s when authenticated
+    const unsubSessionExpired = onSessionExpired(() => {
+      if (mounted) {
+        clearAuthState();
+      }
+    });
+
     const pollInterval = setInterval(() => {
       if (getAccessToken()) {
         getLiveOnlineCount().then((count) => {
@@ -181,54 +290,150 @@ function AppRoutes() {
       }
     }, 30_000);
 
-    // Real-time messaging subscription
+    // Real-time messaging WebSocket event handler
     const unsubMessaging = messagingWs.subscribe((evt) => {
+      if (!mounted) return;
+
       if (evt.type === 'message.new' && evt.message) {
         const m = evt.message;
+        const convId = evt.conversation_id || m.conversation_id;
+        if (!convId) return;
+
         const chatMsg: ChatMessage = {
           id: m.id,
-          conversationId: evt.conversation_id,
-          senderId: m.sender_id,
+          conversationId: convId,
+          senderId: m.sender_id || '',
           content: m.content,
-          createdAt: new Date(m.created_at).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
-          status: m.status,
+          createdAt: formatMessageTimestamp(m.created_at),
+          status: m.status || 'sent',
+          clientMessageId: m.client_message_id,
         };
-        setMessagesByPeer((prev) => {
-          const peerId =
-            m.sender_id === currentUser?.id
-              ? (activeChatPeer?.id ?? m.sender_id)
-              : m.sender_id;
-          return {
+
+        setMessagesByConversation((prev) => ({
+          ...prev,
+          [convId]: upsertMessage(prev[convId] ?? [], chatMsg),
+        }));
+
+        // Clear typing indicator when peer sends a message
+        if (m.sender_id !== currentUserRef.current?.id) {
+          setTypingByConversation((prev) => ({ ...prev, [convId]: false }));
+          // Acknowledge delivery & mark read if currently viewing this conversation
+          messagingWs.markDelivered(convId, m.id);
+          const onMessagesRoute =
+            pathnameRef.current.replace(/^\//, '').toLowerCase() === 'messages';
+          if (onMessagesRoute && activeConversationIdRef.current === convId) {
+            messagingWs.markRead(convId);
+          }
+        }
+      } else if (evt.type === 'message.sent' && evt.message) {
+        const m = evt.message;
+        const convId = evt.conversation_id || m.conversation_id;
+        if (!convId) return;
+
+        const ackMsg: ChatMessage = {
+          id: m.id,
+          conversationId: convId,
+          senderId: m.sender_id || currentUserRef.current?.id || '',
+          content: m.content,
+          createdAt: formatMessageTimestamp(m.created_at),
+          status: m.status || 'sent',
+          clientMessageId: evt.client_message_id || m.client_message_id,
+        };
+
+        setMessagesByConversation((prev) => ({
+          ...prev,
+          [convId]: upsertMessage(prev[convId] ?? [], ackMsg),
+        }));
+      } else if (evt.type === 'message.delivered' && evt.conversation_id && evt.message_id) {
+        const convId = evt.conversation_id;
+        setMessagesByConversation((prev) => ({
+          ...prev,
+          [convId]: (prev[convId] ?? []).map((m) =>
+            m.id === evt.message_id && m.status === 'sent'
+              ? { ...m, status: 'delivered' }
+              : m
+          ),
+        }));
+      } else if (evt.type === 'message.read' && evt.conversation_id) {
+        const convId = evt.conversation_id;
+        const readerId = evt.reader_id;
+        setMessagesByConversation((prev) => ({
+          ...prev,
+          [convId]: (prev[convId] ?? []).map((m) =>
+            m.senderId !== readerId && m.status !== 'failed' && m.status !== 'sending'
+              ? { ...m, status: 'read' }
+              : m
+          ),
+        }));
+      } else if (
+        (evt.type === 'typing.start' || evt.type === 'typing.stop') &&
+        evt.conversation_id
+      ) {
+        if (evt.user_id !== currentUserRef.current?.id) {
+          setTypingByConversation((prev) => ({
             ...prev,
-            [peerId]: [...(prev[peerId] ?? []).filter((x) => x.id !== m.id), chatMsg],
-          };
-        });
+            [evt.conversation_id]: evt.type === 'typing.start',
+          }));
+        }
+      } else if (evt.type === 'conversation.ended' && evt.conversation_id) {
+        setEndedConversations((prev) => ({ ...prev, [evt.conversation_id]: true }));
+        setTypingByConversation((prev) => ({ ...prev, [evt.conversation_id]: false }));
+      } else if (
+        evt.type === 'error' &&
+        evt.code === 'SEND_FAILED' &&
+        evt.conversation_id &&
+        evt.client_message_id
+      ) {
+        const convId = evt.conversation_id;
+        setMessagesByConversation((prev) => ({
+          ...prev,
+          [convId]: (prev[convId] ?? []).map((m) =>
+            m.clientMessageId === evt.client_message_id ||
+            m.id === evt.client_message_id
+              ? { ...m, status: 'failed' }
+              : m
+          ),
+        }));
+      } else if (evt.type === 'auth.session_revoked') {
+        clearAuthState();
+      }
+    });
+
+    // Re-sync messages on WebSocket reconnect
+    const unsubMsgConn = messagingWs.onConnectionChange((connected) => {
+      if (mounted && connected && activeConversationIdRef.current) {
+        syncConversationMessages(activeConversationIdRef.current);
       }
     });
 
     return () => {
       mounted = false;
       clearInterval(pollInterval);
+      unsubSessionExpired();
       unsubMessaging();
+      unsubMsgConn();
       disconnectRealTimeServices();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [clearAuthState, disconnectRealTimeServices, hydrateUser, syncConversationMessages]);
+
+  // Sync messages & mark read whenever opening /messages on an active conversation
+  useEffect(() => {
+    const seg = pathname.replace(/^\//, '').toLowerCase();
+    if (seg === 'messages' && activeConversationId && authStatus === 'authenticated') {
+      syncConversationMessages(activeConversationId);
+      if (!messagingWs.markRead(activeConversationId)) {
+        markConversationReadApi(activeConversationId);
+      }
+    }
+  }, [pathname, activeConversationId, authStatus, syncConversationMessages]);
 
   // ── Logout ────────────────────────────────────────────────────────────────
   const handleLogout = useCallback(async () => {
     disconnectRealTimeServices();
     await logoutApi().catch(() => {});
-    setCurrentUser(null);
-    setAuthStatus('unauthenticated');
-    setMessagesByPeer({});
-    setLiveOnlineCount(null);
-    setActiveChatPeer(null);
+    clearAuthState();
     navigate('/', { replace: true });
-  }, [disconnectRealTimeServices, navigate]);
+  }, [clearAuthState, disconnectRealTimeServices, navigate]);
 
   // ── Computed route ─────────────────────────────────────────────────────────
   const currentRouteName = useMemo<AppRoute | null>(() => {
@@ -239,7 +444,7 @@ function AppRoutes() {
     return null;
   }, [pathname]);
 
-  // ── Navigation helpers ─────────────────────────────────────────────────────
+  // ── Navigation & Action helpers ────────────────────────────────────────────
   const openLobbyWith = (audience: AudiencePreference, topic?: string) => {
     setLobbyAudience(audience);
     if (topic) setLobbyTopic(topic);
@@ -251,45 +456,94 @@ function AppRoutes() {
     navigate('/profile');
   };
 
+  const handleEnterMatchedChat = useCallback(
+    async (peer: UserProfile, topic: string, conversationId: string) => {
+      setActiveConversationId(conversationId);
+      activeConversationIdRef.current = conversationId;
+      setActiveChatPeer(peer);
+      setActiveChatTopic(topic);
+      setEndedConversations((prev) => ({ ...prev, [conversationId]: false }));
+      navigate('/messages');
+      await syncConversationMessages(conversationId);
+      messagingWs.markRead(conversationId);
+    },
+    [navigate, syncConversationMessages]
+  );
+
   const handleBlockUser = (peer: UserProfile) => {
     blockUserApi(peer.id).catch(() => {});
     if (activeChatPeer?.id === peer.id) {
+      if (activeConversationId) {
+        setEndedConversations((prev) => ({ ...prev, [activeConversationId]: true }));
+      }
       setActiveChatPeer(null);
+      setActiveConversationId(null);
       navigate('/connect');
     }
   };
 
   const handleReportUser = (peer: UserProfile, reason: string, details = '') => {
-    reportUserApi(peer.id, reason, details).catch(() => {});
+    reportUserApi(peer.id, reason, details, activeConversationId || undefined).catch(
+      () => {}
+    );
   };
 
-  const handleSendMessage = (peerId: string, content: string) => {
-    // Use real conversation ID from active state if available, else fallback
-    const convId = `conv_${peerId}`;
-    messagingWs.sendMessage(convId, content);
-    const msg: ChatMessage = {
-      id: `msg_${Date.now()}`,
+  const handleSendMessage = async (
+    _peerId: string,
+    content: string,
+    retryClientMsgId?: string
+  ) => {
+    const convId = activeConversationIdRef.current;
+    const uid = currentUserRef.current?.id;
+    if (!convId || !uid) return;
+
+    const clientMsgId = retryClientMsgId || generateClientMessageId();
+
+    const optimisticMsg: ChatMessage = {
+      id: clientMsgId,
       conversationId: convId,
-      senderId: currentUser?.id ?? '',
+      senderId: uid,
       content,
-      createdAt: new Date().toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-      status: 'sent',
+      createdAt: formatMessageTimestamp(),
+      status: 'sending',
+      clientMessageId: clientMsgId,
     };
-    setMessagesByPeer((prev) => ({
+
+    setMessagesByConversation((prev) => ({
       ...prev,
-      [peerId]: [...(prev[peerId] ?? []), msg],
+      [convId]: upsertMessage(prev[convId] ?? [], optimisticMsg),
     }));
+
+    // Primary transport: WebSocket; Fallback: REST API when WS isn't open
+    const sentOverWs = messagingWs.sendMessage(convId, content, clientMsgId);
+    if (!sentOverWs) {
+      // Ensure WS starts reconnecting for subsequent messages
+      messagingWs.connect();
+      const persisted = await sendMessageApi(convId, content, clientMsgId);
+      setMessagesByConversation((prev) => ({
+        ...prev,
+        [convId]: persisted
+          ? upsertMessage(prev[convId] ?? [], persisted)
+          : (prev[convId] ?? []).map((m) =>
+              m.clientMessageId === clientMsgId ? { ...m, status: 'failed' } : m
+            ),
+      }));
+    }
   };
 
-  // ── 1. Session pending — show loading splash ───────────────────────────────
+  const handleTypingChange = useCallback((isTyping: boolean) => {
+    const convId = activeConversationIdRef.current;
+    if (convId) {
+      messagingWs.sendTyping(convId, isTyping);
+    }
+  }, []);
+
+  // ── 1. Session verification in progress — block protected rendering ────────
   if (authStatus === 'pending') {
     return <AuthLoadingScreen />;
   }
 
-  // ── 2. Landing Page ────────────────────────────────────────────────────────
+  // ── 2. Public Landing Page ─────────────────────────────────────────────────
   if (pathname === '/' || pathname === '/home') {
     return (
       <LandingPage
@@ -301,19 +555,20 @@ function AppRoutes() {
 
   // ── 3. Auth & Onboarding Route ─────────────────────────────────────────────
   if (pathname === '/auth' || pathname === '/login' || pathname === '/register') {
-    // Already authenticated — redirect to dashboard
     if (authStatus === 'authenticated') {
-      navigate('/dashboard', { replace: true });
-      return null;
+      return <Redirect to="/dashboard" replace />;
     }
     const isLogin = pathname === '/login' || searchParams.get('mode') === 'login';
     return (
       <AuthOnboardingPage
         initialMode={isLogin ? 'login' : 'register'}
         onBackToLanding={() => navigate('/')}
-        onComplete={async (profile, email) => {
-          await hydrateUser(profile);
-          setAccountSettings((prev) => ({ ...prev, email }));
+        onComplete={async (profile, email, settings) => {
+          const nextSettings: OwnAccountSettings = settings ?? {
+            ...accountSettings,
+            email,
+          };
+          await hydrateUser(profile, nextSettings);
           navigate('/dashboard', { replace: true });
         }}
       />
@@ -323,14 +578,10 @@ function AppRoutes() {
   // ── 4. Admin Route ────────────────────────────────────────────────────────
   if (pathname === '/admin') {
     if (authStatus !== 'authenticated' || !currentUser) {
-      navigate('/login', { replace: true });
-      return null;
+      return <Redirect to="/login" replace />;
     }
     return (
-      <AdminGuard
-        currentUser={currentUser}
-        onNavigateHome={() => navigate('/')}
-      >
+      <AdminGuard currentUser={currentUser} onNavigateHome={() => navigate('/')}>
         <AdminDashboardPage
           reports={[]}
           users={[]}
@@ -343,11 +594,13 @@ function AppRoutes() {
 
   // ── 5. Protected In-App Routes ─────────────────────────────────────────────
   if (currentRouteName) {
-    // Guard: redirect unauthenticated users to login
     if (authStatus !== 'authenticated' || !currentUser) {
-      navigate('/login', { replace: true });
-      return null;
+      return <Redirect to="/login" replace />;
     }
+
+    const activeMessages = activeConversationId
+      ? messagesByConversation[activeConversationId] ?? []
+      : [];
 
     return (
       <AppShell
@@ -385,33 +638,42 @@ function AppRoutes() {
             defaultAudience={lobbyAudience}
             defaultTopic={lobbyTopic}
             liveOnlineCount={liveOnlineCount}
-            prototypePeers={[]}
-            onEnterChat={(peer, topic) => {
-              setActiveChatPeer(peer);
-              setActiveChatTopic(topic);
-              navigate('/messages');
-            }}
+            onEnterChat={handleEnterMatchedChat}
           />
         )}
 
         {currentRouteName === 'messages' &&
-          (activeChatPeer ? (
+          (activeChatPeer && activeConversationId ? (
             <ChatPage
               peer={activeChatPeer}
               topic={activeChatTopic}
+              conversationId={activeConversationId}
               currentUserId={currentUser.id}
-              initialMessages={messagesByPeer[activeChatPeer.id] ?? []}
+              initialMessages={activeMessages}
               isConnected={false}
               isConnectionPending={false}
+              isTyping={Boolean(typingByConversation[activeConversationId])}
+              conversationEnded={Boolean(endedConversations[activeConversationId])}
               onSendMessage={handleSendMessage}
+              onRetryMessage={(failedMsg) =>
+                handleSendMessage(
+                  activeChatPeer.id,
+                  failedMsg.content,
+                  failedMsg.clientMessageId || failedMsg.id
+                )
+              }
+              onTypingChange={handleTypingChange}
               onRequestConnection={() => {}}
               onBlockUser={handleBlockUser}
               onReportUser={handleReportUser}
               onViewPeerProfile={viewPeerProfile}
               onSkipToLobby={() => navigate('/connect')}
-              onEndConversation={(peer) => {
-                endConversationApi(`conv_${peer.id}`).catch(() => {});
-                setActiveChatPeer(null);
+              onEndConversation={() => {
+                const convId = activeConversationId;
+                if (convId) {
+                  setEndedConversations((prev) => ({ ...prev, [convId]: true }));
+                  endConversationApi(convId).catch(() => {});
+                }
               }}
             />
           ) : (
@@ -458,10 +720,10 @@ function AppRoutes() {
             onBlock={handleBlockUser}
             onReport={(peer, reason) => handleReportUser(peer, reason)}
             onMessage={() => {
-              if (inspectedPeer) {
-                setActiveChatPeer(inspectedPeer);
-                setActiveChatTopic('Direct Connection');
+              if (inspectedPeer && activeChatPeer?.id === inspectedPeer.id && activeConversationId) {
                 navigate('/messages');
+              } else {
+                navigate('/connect');
               }
             }}
           />
@@ -472,9 +734,23 @@ function AppRoutes() {
             profile={currentUser}
             settings={accountSettings}
             blockedUsers={[]}
-            onSaveProfileAndSettings={(updatedProfile, updatedSettings) => {
-              setCurrentUser(updatedProfile);
-              setAccountSettings(updatedSettings);
+            onSaveProfileAndSettings={async (updatedProfile, updatedSettings) => {
+              const { profile, settings } = await updateProfileApi({
+                display_name: updatedProfile.displayName,
+                category: updatedProfile.category,
+                headline: updatedProfile.headline,
+                bio: updatedProfile.bio,
+                preferred_audience: updatedSettings.preferredAudience,
+                preferred_language: updatedSettings.preferredLanguage,
+                default_matching_mode: updatedSettings.defaultMatchingMode,
+                allow_random_discovery: updatedSettings.allowRandomDiscovery,
+                show_online_status: updatedSettings.showOnlineStatus,
+                notify_connection_requests: updatedSettings.notifyConnectionRequests,
+                notify_messages: updatedSettings.notifyMessages,
+              });
+              setCurrentUser(profile);
+              currentUserRef.current = profile;
+              setAccountSettings(settings);
             }}
             onUnblockUser={() => {}}
             onLogout={handleLogout}

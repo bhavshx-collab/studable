@@ -1,30 +1,55 @@
 /**
  * Studable — Authentication API Service
- * 
- * Provides real HTTP communication with the FastAPI backend (/api/v1/auth/*).
- * Stores access tokens strictly in memory (never localStorage).
- * Sends HttpOnly cookies for refresh tokens via credentials: 'include'.
+ *
+ * Provides HTTP communication with the FastAPI backend (/api/v1/auth/*).
+ * - Stores short-lived JWT access tokens strictly in memory (never localStorage).
+ * - Uses HttpOnly cookies for refresh tokens via credentials: 'include'.
+ * - Deduplicates concurrent refresh requests (single-flight lock) to prevent
+ *   refresh token rotation race conditions.
+ * - Exposes `apiFetch` to automatically refresh expired access tokens on 401
+ *   and retry the request once transparently.
  */
 
-import { UserProfile } from '../types/domain';
+import type { OwnAccountSettings, UserProfile } from '../types/domain';
+import { API_BASE_URL } from './apiConfig.ts';
 
-// In production on Vercel (or via Vite dev proxy), API routes are served at /api/... on the same origin.
-// In SSR/functions with Vercel service bindings, BACKEND_URL is injected.
-// VITE_API_URL can still override if set explicitly.
-const getApiBaseUrl = (): string => {
-  if (typeof process !== 'undefined' && process.env?.BACKEND_URL) {
-    return process.env.BACKEND_URL.replace(/\/$/, '');
-  }
-  if (import.meta.env.VITE_API_URL) {
-    return import.meta.env.VITE_API_URL.replace(/\/$/, '');
-  }
-  return '';
-};
+// ── In-memory access token & single-flight refresh state ─────────────────────
 
-const API_BASE_URL = getApiBaseUrl();
-
-// In-memory access token storage
 let _accessToken: string | null = null;
+let _refreshPromise: Promise<{ accessToken: string }> | null = null;
+
+type SessionExpiredListener = () => void;
+const _sessionExpiredListeners = new Set<SessionExpiredListener>();
+
+// Cross-tab logout notification channel (browser-only, best-effort)
+const _authChannel =
+  typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
+    ? new BroadcastChannel('studable_auth')
+    : null;
+
+if (_authChannel) {
+  _authChannel.onmessage = (ev) => {
+    if (ev.data?.type === 'logout') {
+      _accessToken = null;
+      notifySessionExpired();
+    }
+  };
+}
+
+export function onSessionExpired(listener: SessionExpiredListener): () => void {
+  _sessionExpiredListeners.add(listener);
+  return () => _sessionExpiredListeners.delete(listener);
+}
+
+function notifySessionExpired(): void {
+  _sessionExpiredListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
 
 export function getAccessToken(): string | null {
   return _accessToken;
@@ -33,6 +58,31 @@ export function getAccessToken(): string | null {
 export function setAccessToken(token: string | null): void {
   _accessToken = token;
 }
+
+/**
+ * Decode JWT payload (base64url) client-side strictly to inspect `exp` timestamp
+ * for proactive refresh scheduling. Never used for authorization.
+ */
+function getTokenExpirationMs(token: string): number | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isTokenExpiringSoon(token: string, bufferMs = 30_000): boolean {
+  const expMs = getTokenExpirationMs(token);
+  if (expMs === null) return false;
+  return Date.now() + bufferMs >= expMs;
+}
+
+// ── Types ─────────────────────────────────────────────────────────────────────
 
 export interface AuthUserResponse {
   id: string;
@@ -45,6 +95,7 @@ export interface AuthUserResponse {
   avatar_url?: string | null;
   is_verified?: boolean;
   role?: string;
+  access_token?: string;
 }
 
 export interface RegisterPayload {
@@ -52,11 +103,30 @@ export interface RegisterPayload {
   email: string;
   password: string;
   displayName: string;
+  age?: number;
 }
 
 export interface LoginPayload {
   email: string;
   password: string;
+}
+
+export interface ProfileUpdatePayload {
+  display_name?: string;
+  category?: string;
+  headline?: string;
+  bio?: string;
+  avatar_url?: string;
+  preferred_audience?: string;
+  preferred_language?: string;
+  default_matching_mode?: string;
+  show_online_status?: boolean;
+  allow_random_discovery?: boolean;
+  notify_connection_requests?: boolean;
+  notify_messages?: boolean;
+  interests?: string[];
+  skills?: string[];
+  languages?: string[];
 }
 
 export class AuthError extends Error {
@@ -71,10 +141,14 @@ export class AuthError extends Error {
   }
 }
 
+// ── Auth endpoints ────────────────────────────────────────────────────────────
+
 /**
  * Register a new user on the Studable backend.
  */
-export async function registerApi(payload: RegisterPayload): Promise<{ user: AuthUserResponse; accessToken: string }> {
+export async function registerApi(
+  payload: RegisterPayload
+): Promise<{ user: AuthUserResponse; accessToken: string }> {
   const response = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
     method: 'POST',
     headers: {
@@ -86,22 +160,24 @@ export async function registerApi(payload: RegisterPayload): Promise<{ user: Aut
       email: payload.email,
       password: payload.password,
       display_name: payload.displayName,
+      ...(payload.age !== undefined ? { age: payload.age } : {}),
     }),
   });
 
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    const detail = typeof data.detail === 'string' 
-      ? data.detail 
-      : Array.isArray(data.detail)
-      ? data.detail.map((d: { msg?: string }) => d.msg).filter(Boolean).join(' ')
-      : 'Registration failed. Please verify your details.';
+    const detail =
+      typeof data.detail === 'string'
+        ? data.detail
+        : Array.isArray(data.detail)
+        ? data.detail.map((d: { msg?: string }) => d.msg).filter(Boolean).join(' ')
+        : 'Registration failed. Please verify your details.';
     throw new AuthError(response.status, detail);
   }
 
-  // Access token returned via header
-  const accessToken = response.headers.get('X-Access-Token') || '';
+  const accessToken =
+    data.access_token || response.headers.get('X-Access-Token') || '';
   setAccessToken(accessToken);
 
   return {
@@ -129,9 +205,8 @@ export async function loginApi(payload: LoginPayload): Promise<{ accessToken: st
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    const detail = typeof data.detail === 'string' 
-      ? data.detail 
-      : 'Invalid email or password.';
+    const detail =
+      typeof data.detail === 'string' ? data.detail : 'Invalid email or password.';
     throw new AuthError(response.status, detail);
   }
 
@@ -143,24 +218,121 @@ export async function loginApi(payload: LoginPayload): Promise<{ accessToken: st
 
 /**
  * Rotate refresh token and obtain a new access token.
+ * Deduplicated with a single-flight promise so concurrent callers share one
+ * HTTP rotation request instead of invalidating each other's tokens.
  */
 export async function refreshApi(): Promise<{ accessToken: string }> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
-    method: 'POST',
+  if (_refreshPromise) {
+    return _refreshPromise;
+  }
+
+  _refreshPromise = (async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          setAccessToken(null);
+        }
+        throw new AuthError(response.status, data.detail || 'Session expired.');
+      }
+
+      const accessToken = data.access_token || '';
+      if (!accessToken) {
+        setAccessToken(null);
+        throw new AuthError(401, 'Empty access token returned.');
+      }
+
+      setAccessToken(accessToken);
+      return { accessToken };
+    } finally {
+      _refreshPromise = null;
+    }
+  })();
+
+  return _refreshPromise;
+}
+
+/**
+ * Ensure we hold a non-expired in-memory access token, silently refreshing
+ * if missing or expiring within 30 seconds. Returns null if unauthenticated.
+ */
+export async function ensureValidAccessToken(): Promise<string | null> {
+  if (_accessToken && !isTokenExpiringSoon(_accessToken)) {
+    return _accessToken;
+  }
+  try {
+    const { accessToken } = await refreshApi();
+    return accessToken;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Authenticated fetch wrapper:
+ * - Proactively refreshes tokens nearing expiration.
+ * - Includes Authorization Bearer header and credentials: 'include'.
+ * - On HTTP 401, runs single-flight refresh once and retries the request.
+ * - Emits session-expired event only on verified 401/403 refresh rejection.
+ */
+export async function apiFetch(
+  path: string,
+  options: RequestInit = {},
+  retryOnAuth = true
+): Promise<Response> {
+  const url = path.startsWith('http')
+    ? path
+    : `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+
+  let token = getAccessToken();
+  if (!token || isTokenExpiringSoon(token)) {
+    try {
+      const refreshed = await refreshApi();
+      token = refreshed.accessToken;
+    } catch (err) {
+      if (err instanceof AuthError && (err.status === 401 || err.status === 403)) {
+        notifySessionExpired();
+      }
+      throw err;
+    }
+  }
+
+  const headers = new Headers(options.headers || {});
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(url, {
+    ...options,
+    headers,
     credentials: 'include',
   });
 
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    setAccessToken(null);
-    throw new AuthError(response.status, data.detail || 'Session expired.');
+  if (response.status === 401 && retryOnAuth) {
+    try {
+      const { accessToken: newToken } = await refreshApi();
+      const retryHeaders = new Headers(options.headers || {});
+      retryHeaders.set('Authorization', `Bearer ${newToken}`);
+      return fetch(url, {
+        ...options,
+        headers: retryHeaders,
+        credentials: 'include',
+      });
+    } catch (err) {
+      if (err instanceof AuthError && (err.status === 401 || err.status === 403)) {
+        notifySessionExpired();
+      }
+      throw err;
+    }
   }
 
-  const accessToken = data.access_token || '';
-  setAccessToken(accessToken);
-
-  return { accessToken };
+  return response;
 }
 
 /**
@@ -174,44 +346,110 @@ export async function logoutApi(): Promise<void> {
     });
   } finally {
     setAccessToken(null);
+    _authChannel?.postMessage({ type: 'logout' });
   }
 }
 
+function mapMeResponse(data: any): { profile: UserProfile; settings: OwnAccountSettings } {
+  const category = (data.category || 'Student') as UserProfile['category'];
+  const preferredLang = data.preferred_language || 'English';
+  const languages =
+    Array.isArray(data.languages) && data.languages.length > 0
+      ? data.languages
+      : [preferredLang];
+
+  const profile: UserProfile = {
+    id: data.id,
+    displayName: data.display_name,
+    avatarUrl: data.avatar_url || undefined,
+    category,
+    headline: data.headline || `${category} on Studable`,
+    bio: data.bio || '',
+    skills: Array.isArray(data.skills) ? data.skills : [],
+    interests: Array.isArray(data.interests) ? data.interests : [],
+    languages,
+    connectionCount: 0,
+    isVerified: data.is_verified ?? false,
+    role: data.role || 'member',
+  };
+
+  const settings: OwnAccountSettings = {
+    email: data.email || '',
+    preferredAudience: (data.preferred_audience || 'Anyone') as OwnAccountSettings['preferredAudience'],
+    preferredLanguage: preferredLang,
+    preferredTopics: [],
+    defaultMatchingMode: (data.default_matching_mode || 'interest') as OwnAccountSettings['defaultMatchingMode'],
+    allowRandomDiscovery: data.allow_random_discovery ?? true,
+    showOnlineStatus: data.show_online_status ?? true,
+    notifyConnectionRequests: data.notify_connection_requests ?? true,
+    notifyMessages: data.notify_messages ?? true,
+  };
+
+  return { profile, settings };
+}
+
 /**
- * Fetch current authenticated user from backend.
+ * Fetch current authenticated user profile and settings from GET /api/v1/auth/me.
  */
-export async function getMeApi(): Promise<UserProfile> {
-  const token = getAccessToken();
-  if (!token) {
-    throw new AuthError(401, 'No authentication token present.');
-  }
-
-  const response = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
-    method: 'GET',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-    },
-    credentials: 'include',
-  });
-
+export async function getMeFullApi(): Promise<{
+  profile: UserProfile;
+  settings: OwnAccountSettings;
+}> {
+  const response = await apiFetch('/api/v1/auth/me', { method: 'GET' });
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
     throw new AuthError(response.status, data.detail || 'Failed to retrieve profile.');
   }
 
-  return {
-    id: data.id,
-    displayName: data.display_name,
-    avatarUrl: data.avatar_url || undefined,
-    category: data.category || 'Student',
-    headline: data.headline || `${data.category || 'Member'} on Studable`,
-    bio: data.bio || '',
-    skills: [],
-    interests: [],
-    languages: data.preferred_language ? [data.preferred_language] : ['English'],
-    connectionCount: 0,
-    isVerified: data.is_verified ?? false,
-    role: data.role || 'member',
-  };
+  return mapMeResponse(data);
+}
+
+/**
+ * Fetch current authenticated user profile from backend.
+ */
+export async function getMeApi(): Promise<UserProfile> {
+  const { profile } = await getMeFullApi();
+  return profile;
+}
+
+/**
+ * Persist profile & matching preferences to PostgreSQL.
+ */
+export async function updateProfileApi(
+  payload: ProfileUpdatePayload
+): Promise<{ profile: UserProfile; settings: OwnAccountSettings }> {
+  const response = await apiFetch('/api/v1/users/me/profile', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new AuthError(response.status, data.detail || 'Failed to update profile.');
+  }
+
+  return mapMeResponse(data);
+}
+
+/**
+ * Change password on backend (revokes old sessions).
+ */
+export async function changePasswordApi(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  const response = await apiFetch('/api/v1/auth/change-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new AuthError(response.status, data.detail || 'Failed to update password.');
+  }
 }

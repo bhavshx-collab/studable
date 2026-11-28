@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LogOut, ShieldAlert, Trash2 } from 'lucide-react';
 import {
   AccountCategory,
@@ -8,6 +8,8 @@ import {
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Modal } from '../components/ui/Modal';
+import { changePasswordApi } from '../services/authApi';
+import { deleteAccountApi } from '../services/messagingService';
 
 interface SettingsPageProps {
   profile: UserProfile;
@@ -16,7 +18,7 @@ interface SettingsPageProps {
   onSaveProfileAndSettings: (
     updatedProfile: UserProfile,
     updatedSettings: OwnAccountSettings
-  ) => void;
+  ) => Promise<void> | void;
   onUnblockUser: (userId: string) => void;
   onLogout: () => void;
 }
@@ -35,38 +37,68 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [bio, setBio] = useState(profile.bio);
   const [settings, setSettings] = useState(initialSettings);
 
+  useEffect(() => {
+    setDisplayName(profile.displayName);
+    setCategory(profile.category);
+    setHeadline(profile.headline);
+    setBio(profile.bio);
+  }, [profile]);
+
+  useEffect(() => {
+    setSettings(initialSettings);
+  }, [initialSettings]);
+
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveProfileAndSettings(
-      {
-        ...profile,
-        displayName: displayName.trim() || profile.displayName,
-        category,
-        headline: headline.trim() || profile.headline,
-        bio: bio.trim() || profile.bio,
-      },
-      settings
-    );
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2600);
+    setSaveError(null);
+    try {
+      await onSaveProfileAndSettings(
+        {
+          ...profile,
+          displayName: displayName.trim() || profile.displayName,
+          category,
+          headline: headline.trim() || profile.headline,
+          bio: bio.trim() || profile.bio,
+        },
+        settings
+      );
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2600);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to save changes.');
+    }
   };
 
-  const handlePasswordChange = () => {
+  const handlePasswordChange = async () => {
     if (!currentPassword || newPassword.length < 8) {
       setPasswordNotice(
         'Enter your current password and a new password of at least 8 characters.'
       );
       return;
     }
-    setCurrentPassword('');
-    setNewPassword('');
-    setPasswordNotice('Password updated for this session.');
+    try {
+      await changePasswordApi(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setPasswordNotice('Password updated. Please sign in again on other devices.');
+    } catch (err) {
+      setPasswordNotice(
+        err instanceof Error ? err.message : 'Could not update password.'
+      );
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    await deleteAccountApi().catch(() => {});
+    setDeleteModalOpen(false);
+    onLogout();
   };
 
   return (
@@ -87,6 +119,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {savedNotice && (
         <div className="p-3.5 rounded-xl bg-[#30C48D]/10 border border-[#30C48D]/30 text-xs text-[#30C48D]">
           Profile and preferences saved.
+        </div>
+      )}
+      {saveError && (
+        <div className="p-3.5 rounded-xl bg-[#F16C79]/10 border border-[#F16C79]/30 text-xs text-[#F16C79]">
+          {saveError}
         </div>
       )}
 
@@ -359,7 +396,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <Button variant="ghost" onClick={() => setDeleteModalOpen(false)}>
             Cancel
           </Button>
-          <Button variant="danger" onClick={onLogout}>
+          <Button variant="danger" onClick={handleDeleteAccount}>
             Confirm Deletion
           </Button>
         </div>

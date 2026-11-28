@@ -124,16 +124,21 @@ async def send_message(
         except Exception:
             pass
 
+    msg_payload = {
+        "id": msg.id,
+        "conversation_id": conversation_id,
+        "sender_id": sender_id,
+        "content": content,
+        "status": msg.status,
+        "created_at": msg.created_at.isoformat(),
+    }
+    if client_message_id:
+        msg_payload["client_message_id"] = client_message_id
+
     event = {
         "type": "message.new",
         "conversation_id": conversation_id,
-        "message": {
-            "id": msg.id,
-            "sender_id": sender_id,
-            "content": content,
-            "status": msg.status,
-            "created_at": msg.created_at.isoformat(),
-        },
+        "message": msg_payload,
     }
     await publish_to_user(redis, sender_id, event)
     if peer_id:
@@ -153,6 +158,9 @@ async def mark_message_delivered(
     Mark a message as 'delivered' when received by recipient.
     Publishes a message.delivered event to the sender.
     """
+    conv = get_conversation_or_none(db, conversation_id, recipient_id)
+    if conv is None:
+        return False
     msg = db.get(Message, message_id)
     if msg is None or msg.conversation_id != conversation_id:
         return False
@@ -300,11 +308,12 @@ async def end_conversation(
     conv.ended_at = datetime.now(timezone.utc)
     db.commit()
 
-    # Move both participants from IN_CONVERSATION → ONLINE
+    # Move both participants from IN_CONVERSATION → ONLINE and clear completion cache
     for pid in [conv.participant_a, conv.participant_b]:
         if pid:
             try:
                 await set_presence(redis, pid, PresenceStatus.ONLINE)
+                await redis.delete(f"matching:completed:{pid}")
             except Exception:
                 pass
 

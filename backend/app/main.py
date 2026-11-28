@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Optional
 
 from fastapi import FastAPI, Request
@@ -64,7 +65,7 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    if settings.ENVIRONMENT == "production":
+    if settings.is_production:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
@@ -85,7 +86,12 @@ async def on_startup() -> None:
         logger.info("Matching background worker task created.")
     except Exception as exc:
         logger.warning("Could not start matching background worker: %s", exc)
-    logger.info("CORS allowed origins: %s", settings.CORS_ORIGINS)
+    logger.info("CORS allowed origins: %s (production=%s)", settings.CORS_ORIGINS, settings.is_production)
+    if settings.is_production and not os.environ.get("JWT_SECRET_KEY"):
+        logger.error(
+            "CRITICAL: JWT_SECRET_KEY env var is not set in production! "
+            "Multiple workers will generate different signing keys and reject each other's tokens."
+        )
 
 
 @app.on_event("shutdown")
@@ -112,13 +118,14 @@ async def db_operational_error_handler(request: Request, exc: OperationalError) 
     )
 
 
-# â”€â”€ CORS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── CORS ─────────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Access-Token"],
 )
 
 # â”€â”€ Routers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

@@ -18,12 +18,16 @@ import { Modal } from '../components/ui/Modal';
 interface ChatPageProps {
   peer: UserProfile;
   topic: string;
+  conversationId: string;
   currentUserId: string;
   initialMessages: ChatMessage[];
   isConnected: boolean;
   isConnectionPending: boolean;
   isTyping?: boolean;
+  conversationEnded?: boolean;
   onSendMessage: (peerId: string, content: string) => void;
+  onRetryMessage?: (msg: ChatMessage) => void;
+  onTypingChange?: (isTyping: boolean) => void;
   onRequestConnection: (peer: UserProfile) => void;
   onBlockUser: (peer: UserProfile) => void;
   onReportUser: (peer: UserProfile, reason: string, details: string) => void;
@@ -35,12 +39,16 @@ interface ChatPageProps {
 export const ChatPage: React.FC<ChatPageProps> = ({
   peer,
   topic,
+  conversationId,
   currentUserId,
   initialMessages,
   isConnected,
   isConnectionPending,
   isTyping = false,
+  conversationEnded = false,
   onSendMessage,
+  onRetryMessage,
+  onTypingChange,
   onRequestConnection,
   onBlockUser,
   onReportUser,
@@ -49,7 +57,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   onEndConversation,
 }) => {
   const [draft, setDraft] = useState('');
-  const [ended, setEnded] = useState(false);
+  const [ended, setEnded] = useState(conversationEnded);
 
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('Inappropriate behavior');
@@ -58,19 +66,62 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   const [blockOpen, setBlockOpen] = useState(false);
 
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isCurrentlyTypingRef = useRef(false);
 
   useEffect(() => {
-    setEnded(false);
+    setEnded(conversationEnded);
     setReportSubmitted(false);
-  }, [peer.id]);
+  }, [peer.id, conversationId, conversationEnded]);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+      }
+      if (isCurrentlyTypingRef.current) {
+        onTypingChange?.(false);
+        isCurrentlyTypingRef.current = false;
+      }
+    };
+  }, [conversationId, onTypingChange]);
 
   useEffect(() => {
     endOfMessagesRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [initialMessages.length, isTyping]);
 
+  const handleDraftChange = (val: string) => {
+    setDraft(val);
+    if (!onTypingChange || ended) return;
+
+    if (val.trim().length > 0) {
+      if (!isCurrentlyTypingRef.current) {
+        isCurrentlyTypingRef.current = true;
+        onTypingChange(true);
+      }
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = setTimeout(() => {
+        if (isCurrentlyTypingRef.current) {
+          isCurrentlyTypingRef.current = false;
+          onTypingChange(false);
+        }
+      }, 1500);
+    } else if (isCurrentlyTypingRef.current) {
+      isCurrentlyTypingRef.current = false;
+      onTypingChange(false);
+    }
+  };
+
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.trim() || ended) return;
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+    }
+    if (isCurrentlyTypingRef.current) {
+      isCurrentlyTypingRef.current = false;
+      onTypingChange?.(false);
+    }
     onSendMessage(peer.id, draft.trim());
     setDraft('');
   };
@@ -194,8 +245,29 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               >
                 {msg.content}
               </div>
-              <span className="font-mono text-[11px] text-[#9299AC] mt-1 px-1 tabular-nums">
-                {msg.createdAt}
+              <span className="font-mono text-[11px] text-[#9299AC] mt-1 px-1 tabular-nums flex items-center gap-1.5">
+                <span>{msg.createdAt}</span>
+                {isSelf && msg.status === 'sending' && (
+                  <span className="text-[#9299AC]">· Sending…</span>
+                )}
+                {isSelf && msg.status === 'sent' && (
+                  <span className="text-[#9299AC]">· Sent</span>
+                )}
+                {isSelf && msg.status === 'delivered' && (
+                  <span className="text-[#36B9E9]">· Delivered</span>
+                )}
+                {isSelf && msg.status === 'read' && (
+                  <span className="text-[#30C48D]">· Read</span>
+                )}
+                {isSelf && msg.status === 'failed' && (
+                  <button
+                    type="button"
+                    onClick={() => onRetryMessage?.(msg)}
+                    className="text-[#F16C79] underline hover:opacity-80 cursor-pointer"
+                  >
+                    · Failed (Retry)
+                  </button>
+                )}
               </span>
             </div>
           );
@@ -248,7 +320,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         <input
           value={draft}
           disabled={ended}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => handleDraftChange(e.target.value)}
           placeholder={
             ended
               ? 'This conversation has ended'

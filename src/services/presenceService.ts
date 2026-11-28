@@ -2,31 +2,14 @@
  * Studable — Real-Time Presence Service (Phase 4)
  *
  * REST client and WebSocket manager for user availability & presence tracking.
- * Connects to FastAPI backend (/api/v1/presence/* and /api/v1/ws/presence).
+ * Connects to FastAPI backend (/api/v1/presence/* and /api/v1/ws/presence)
+ * using single-use short-lived WebSocket tickets.
  */
 
-import { PresenceStatus } from '../types/domain';
-import { getAccessToken } from './authApi';
-
-// In production on Vercel (or via Vite dev proxy), API routes are served at /api/... on the same origin.
-// In SSR/functions with Vercel service bindings, BACKEND_URL is injected.
-// VITE_API_URL can still override if set explicitly.
-const getApiBaseUrl = (): string => {
-  if (typeof process !== 'undefined' && process.env?.BACKEND_URL) {
-    return process.env.BACKEND_URL.replace(/\/$/, '');
-  }
-  if (import.meta.env.VITE_API_URL) {
-    return import.meta.env.VITE_API_URL.replace(/\/$/, '');
-  }
-  return '';
-};
-
-const API_BASE_URL = getApiBaseUrl();
-const WS_BASE_URL = API_BASE_URL
-  ? API_BASE_URL.replace(/^http/, 'ws')
-  : (typeof window !== 'undefined'
-      ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
-      : 'ws://localhost:8000');
+import type { PresenceStatus } from '../types/domain';
+import { WS_BASE_URL } from './apiConfig.ts';
+import { apiFetch, ensureValidAccessToken, getAccessToken } from './authApi.ts';
+import { getWsTicket } from './matchingService.ts';
 
 // ── REST API functions ────────────────────────────────────────────────────────
 
@@ -35,18 +18,10 @@ const WS_BASE_URL = API_BASE_URL
  * Returns null if the backend or Redis is unreachable.
  */
 export async function getLiveOnlineCount(): Promise<number | null> {
-  const token = getAccessToken();
-  if (!token) return null;
+  if (!getAccessToken()) return null;
 
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/presence/online`, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      credentials: 'include',
-    });
-
+    const res = await apiFetch('/api/v1/presence/online', { method: 'GET' });
     if (!res.ok) return null;
     const data = await res.json();
     return typeof data.online_count === 'number' ? data.online_count : null;
@@ -59,18 +34,10 @@ export async function getLiveOnlineCount(): Promise<number | null> {
  * Fetch the presence status of the currently authenticated user.
  */
 export async function getMyPresence(): Promise<PresenceStatus | null> {
-  const token = getAccessToken();
-  if (!token) return null;
+  if (!getAccessToken()) return null;
 
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/presence/me`, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      credentials: 'include',
-    });
-
+    const res = await apiFetch('/api/v1/presence/me', { method: 'GET' });
     if (!res.ok) return null;
     const data = await res.json();
     return data.status as PresenceStatus;
@@ -85,16 +52,9 @@ export async function getMyPresence(): Promise<PresenceStatus | null> {
 export async function setMyPresence(
   status: 'AVAILABLE' | 'BUSY'
 ): Promise<PresenceStatus> {
-  const token = getAccessToken();
-  if (!token) throw new Error('Not authenticated');
-
-  const res = await fetch(`${API_BASE_URL}/api/v1/presence/me`, {
+  const res = await apiFetch('/api/v1/presence/me', {
     method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status }),
   });
 
@@ -111,18 +71,10 @@ export async function setMyPresence(
  * Fetch another user's presence status.
  */
 export async function getUserPresence(userId: string): Promise<PresenceStatus | null> {
-  const token = getAccessToken();
-  if (!token) return null;
+  if (!getAccessToken()) return null;
 
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/presence/users/${userId}`, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      credentials: 'include',
-    });
-
+    const res = await apiFetch(`/api/v1/presence/users/${userId}`, { method: 'GET' });
     if (!res.ok) return null;
     const data = await res.json();
     return data.status as PresenceStatus;
@@ -135,21 +87,12 @@ export async function getUserPresence(userId: string): Promise<PresenceStatus | 
  * Fetch user IDs currently in AVAILABLE status.
  */
 export async function getAvailableUsers(limit = 50): Promise<string[]> {
-  const token = getAccessToken();
-  if (!token) return [];
+  if (!getAccessToken()) return [];
 
   try {
-    const res = await fetch(
-      `${API_BASE_URL}/api/v1/presence/available?limit=${limit}`,
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        credentials: 'include',
-      }
-    );
-
+    const res = await apiFetch(`/api/v1/presence/available?limit=${limit}`, {
+      method: 'GET',
+    });
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data.user_ids) ? data.user_ids : [];
@@ -165,33 +108,50 @@ export type ConnectionListener = (isConnected: boolean) => void;
 
 class PresenceWebSocketManager {
   private ws: WebSocket | null = null;
+  private isConnecting = false;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
+  private maxReconnectAttempts = 10;
   private isExplicitlyClosed = false;
   private statusListeners: Set<StatusListener> = new Set();
   private connectionListeners: Set<ConnectionListener> = new Set();
   private currentStatus: PresenceStatus = 'OFFLINE';
 
-  public connect(): void {
-    const token = getAccessToken();
+  public async connect(): Promise<void> {
+    if (
+      this.isConnecting ||
+      (this.ws &&
+        (this.ws.readyState === WebSocket.OPEN ||
+          this.ws.readyState === WebSocket.CONNECTING))
+    ) {
+      return;
+    }
+
+    const token = await ensureValidAccessToken();
     if (!token) {
       this.updateStatus('OFFLINE');
       return;
     }
 
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
-
     this.isExplicitlyClosed = false;
-    const wsUrl = `${WS_BASE_URL}/api/v1/ws/presence?token=${encodeURIComponent(token)}`;
+    this.isConnecting = true;
 
     try {
+      const ticket = await getWsTicket();
+      if (this.isExplicitlyClosed) {
+        this.isConnecting = false;
+        return;
+      }
+
+      const wsUrl = ticket
+        ? `${WS_BASE_URL}/api/v1/ws/presence?ticket=${encodeURIComponent(ticket)}`
+        : `${WS_BASE_URL}/api/v1/ws/presence?token=${encodeURIComponent(token)}`;
+
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
+        this.isConnecting = false;
         this.reconnectAttempts = 0;
         this.notifyConnection(true);
       };
@@ -217,6 +177,8 @@ class PresenceWebSocketManager {
       };
 
       this.ws.onclose = () => {
+        this.isConnecting = false;
+        this.ws = null;
         this.stopHeartbeat();
         this.notifyConnection(false);
         this.updateStatus('OFFLINE');
@@ -231,6 +193,7 @@ class PresenceWebSocketManager {
         // Handled via onclose
       };
     } catch {
+      this.isConnecting = false;
       this.updateStatus('OFFLINE');
       this.notifyConnection(false);
     }
@@ -238,6 +201,8 @@ class PresenceWebSocketManager {
 
   public disconnect(): void {
     this.isExplicitlyClosed = true;
+    this.isConnecting = false;
+    this.reconnectAttempts = 0;
     this.stopHeartbeat();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -255,7 +220,6 @@ class PresenceWebSocketManager {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'set_status', status: newStatus }));
     } else {
-      // Fallback to REST if WebSocket is not open
       setMyPresence(newStatus)
         .then((s) => this.updateStatus(s))
         .catch(() => {});

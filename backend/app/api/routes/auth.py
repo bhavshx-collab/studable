@@ -74,18 +74,21 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 )
 def register(
     payload: RegisterRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ) -> RegisterResponse:
     """
     Create a new user account.
     Sets an HttpOnly refresh token cookie and returns the user record.
-    The access token is provided in the X-Access-Token response header.
+    The access token is provided in the X-Access-Token response header and access_token field.
     """
     user, raw_access, raw_refresh = register_user(payload, db)
-    set_refresh_cookie(response, raw_refresh)
+    set_refresh_cookie(response, raw_refresh, request=request)
     response.headers["X-Access-Token"] = raw_access
-    return RegisterResponse.model_validate(user)
+    reg_out = RegisterResponse.model_validate(user)
+    reg_out.access_token = raw_access
+    return reg_out
 
 
 # ── POST /login ───────────────────────────────────────────────────────────────
@@ -97,6 +100,7 @@ def register(
 )
 def login(
     payload: LoginRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
@@ -104,7 +108,7 @@ def login(
     Validate credentials and issue a JWT access token + HttpOnly refresh cookie.
     """
     _user, raw_access, raw_refresh = login_user(payload, db)
-    set_refresh_cookie(response, raw_refresh)
+    set_refresh_cookie(response, raw_refresh, request=request)
     return TokenResponse(access_token=raw_access)
 
 
@@ -131,7 +135,7 @@ def refresh(
             detail="No refresh token provided.",
         )
     _user, raw_access, raw_new_refresh = refresh_access_token(raw_refresh, db)
-    set_refresh_cookie(response, raw_new_refresh)
+    set_refresh_cookie(response, raw_new_refresh, request=request)
     return TokenResponse(access_token=raw_access)
 
 
@@ -154,7 +158,7 @@ def logout(
     """
     raw_refresh = get_refresh_token_from_cookie(request)
     logout_user(raw_refresh, db)
-    clear_refresh_cookie(response)
+    clear_refresh_cookie(response, request=request)
 
 
 # ── GET /me ───────────────────────────────────────────────────────────────────
@@ -201,13 +205,14 @@ async def change_password(
     summary="Log out of all devices and active sessions",
 )
 async def logout_all(
+    request: Request,
     response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> dict:
     count = await revoke_all_user_sessions(current_user.id, db, redis)
-    clear_refresh_cookie(response)
+    clear_refresh_cookie(response, request=request)
     return {"revoked_sessions": count}
 
 

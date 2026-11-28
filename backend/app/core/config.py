@@ -1,4 +1,4 @@
-﻿"""
+"""
 Studable API â€” Centralized configuration.
 
 All settings are loaded from environment variables (or a .env file).
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import secrets
 from typing import List
 
@@ -50,8 +51,8 @@ class Settings(BaseSettings):
 
     # â”€â”€ Cookies â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     REFRESH_COOKIE_NAME: str = "studable_refresh"
-    REFRESH_COOKIE_SECURE: bool = False   # Set True in production (HTTPS only)
-    REFRESH_COOKIE_SAMESITE: str = "strict"
+    REFRESH_COOKIE_SECURE: bool = False   # Automatically True on HTTPS/production
+    REFRESH_COOKIE_SAMESITE: str = "lax"  # Automatically "none" on cross-origin HTTPS
 
     # â”€â”€ Redis / Presence â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -94,12 +95,18 @@ class Settings(BaseSettings):
 
 
     @property
+    def is_production(self) -> bool:
+        """True when running in production (explicitly or on Railway)."""
+        return self.ENVIRONMENT.lower() == "production" or bool(os.environ.get("RAILWAY_ENVIRONMENT"))
+
+    @property
     def CORS_ORIGINS(self) -> List[str]:
-        """Parse ALLOWED_ORIGINS string into list for the CORS middleware."""
+        """Parse ALLOWED_ORIGINS string into normalized list for CORS middleware."""
         raw = self.ALLOWED_ORIGINS.strip()
         if raw.startswith("["):
-            return json.loads(raw)
-        return [o.strip() for o in raw.split(",") if o.strip()]
+            items = json.loads(raw)
+            return [str(o).strip().rstrip("/") for o in items if str(o).strip()]
+        return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
 
     model_config = SettingsConfigDict(
         env_file=".env",

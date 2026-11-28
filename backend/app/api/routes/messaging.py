@@ -14,18 +14,20 @@ Endpoints:
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.dependencies import get_current_user, get_db
 from app.core.redis import get_redis
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.user import User
+from app.services.matching_service import format_peer_summary
 from app.services.messaging_service import (
     end_conversation,
     get_conversation_or_none,
@@ -74,9 +76,14 @@ class ConversationOut(BaseModel):
     status: str
     created_at: str
     ended_at: Optional[str]
+    peer: Optional[dict[str, Any]] = None
 
     @classmethod
-    def from_orm_obj(cls, c: Conversation) -> "ConversationOut":
+    def from_orm_obj(
+        cls,
+        c: Conversation,
+        peer_user: Optional[User] = None,
+    ) -> "ConversationOut":
         return cls(
             id=c.id,
             participant_a=c.participant_a,
@@ -86,6 +93,7 @@ class ConversationOut(BaseModel):
             status=c.status,
             created_at=c.created_at.isoformat(),
             ended_at=c.ended_at.isoformat() if c.ended_at else None,
+            peer=format_peer_summary(peer_user) if peer_user else None,
         )
 
 
@@ -106,7 +114,34 @@ def get_conversations(
     db: Session = Depends(get_db),
 ) -> List[ConversationOut]:
     convs = list_conversations(db, current_user.id)
-    return [ConversationOut.from_orm_obj(c) for c in convs]
+    peer_ids = [
+        (c.participant_b if c.participant_a == current_user.id else c.participant_a)
+        for c in convs
+    ]
+    peer_ids_clean = [pid for pid in peer_ids if pid]
+    peer_map: dict[str, User] = {}
+    if peer_ids_clean:
+        peers = (
+            db.execute(
+                select(User)
+                .options(
+                    joinedload(User.interests),
+                    joinedload(User.skills),
+                    joinedload(User.languages),
+                )
+                .where(User.id.in_(peer_ids_clean))
+            )
+            .unique()
+            .scalars()
+            .all()
+        )
+        peer_map = {u.id: u for u in peers}
+
+    results: List[ConversationOut] = []
+    for c in convs:
+        pid = c.participant_b if c.participant_a == current_user.id else c.participant_a
+        results.append(ConversationOut.from_orm_obj(c, peer_map.get(pid) if pid else None))
+    return results
 
 
 @router.get("/unread-count", summary="Total unread message count")
@@ -126,7 +161,23 @@ def get_conversation(
     conv = get_conversation_or_none(db, conversation_id, current_user.id)
     if conv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
-    return ConversationOut.from_orm_obj(conv)
+    pid = conv.participant_b if conv.participant_a == current_user.id else conv.participant_a
+    peer_user = None
+    if pid:
+        peer_user = (
+            db.execute(
+                select(User)
+                .options(
+                    joinedload(User.interests),
+                    joinedload(User.skills),
+                    joinedload(User.languages),
+                )
+                .where(User.id == pid)
+            )
+            .unique()
+            .scalar_one_or_none()
+        )
+    return ConversationOut.from_orm_obj(conv, peer_user)
 
 
 @router.get("/{conversation_id}/messages", summary="Paginated message history")

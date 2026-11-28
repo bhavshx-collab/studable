@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -47,15 +47,13 @@ interface ConnectLobbyPageProps {
   defaultAudience?: AudiencePreference;
   defaultTopic?: string;
   liveOnlineCount: number | null;
-  prototypePeers: UserProfile[];
-  onEnterChat: (peer: UserProfile, topic: string) => void;
+  onEnterChat: (peer: UserProfile, topic: string, conversationId: string) => void;
 }
 
 export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   defaultAudience = 'Anyone',
   defaultTopic = 'Building reliable real-world AI products',
   liveOnlineCount,
-  prototypePeers,
   onEnterChat,
 }) => {
   const [randomAudience, setRandomAudience] =
@@ -72,41 +70,88 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   const [matchState, setMatchState] = useState<MatchLifecycleState>('idle');
   const [activeTopic, setActiveTopic] = useState('');
   const [proposal, setProposal] = useState<MatchProposal | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Hidden dev flag for internal development testing (e.g. ?dev_flow=1)
-  const isDevTestingEnabled =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('dev_flow') === '1';
+  // Refs to prevent stale closures inside WebSocket & polling callbacks
+  const activeTopicRef = useRef(activeTopic);
+  activeTopicRef.current = activeTopic;
+  const proposalRef = useRef(proposal);
+  proposalRef.current = proposal;
+  const onEnterChatRef = useRef(onEnterChat);
+  onEnterChatRef.current = onEnterChat;
+  const enteredConversationRef = useRef<string | null>(null);
+
+  const completeMatchAndEnter = useCallback(
+    (peer: UserProfile | undefined, chosenTopic: string | undefined, conversationId: string | undefined) => {
+      if (!conversationId || !peer) return;
+      // Guard against duplicate navigation from simultaneous WS + HTTP + poll
+      if (enteredConversationRef.current === conversationId) return;
+      enteredConversationRef.current = conversationId;
+      setProposal(null);
+      setMatchState('idle');
+      onEnterChatRef.current(
+        peer,
+        chosenTopic || activeTopicRef.current || peer.headline || 'Matched Conversation',
+        conversationId
+      );
+    },
+    []
+  );
+
+  const syncFromServer = useCallback(async () => {
+    const statusData = await getMatchStatus();
+    if (!statusData) return;
+
+    if (statusData.status === 'COMPLETED' && statusData.conversation_id) {
+      const peer = statusData.peer || proposalRef.current?.peer;
+      completeMatchAndEnter(
+        peer,
+        statusData.topic || proposalRef.current?.topic,
+        statusData.conversation_id
+      );
+    } else if (statusData.status === 'MATCH_FOUND' && statusData.peer) {
+      setProposal({
+        matchId: statusData.match_id,
+        peer: statusData.peer,
+        topic:
+          statusData.topic ||
+          activeTopicRef.current ||
+          statusData.peer.headline ||
+          'Spontaneous Networking Session',
+        mode: statusData.mode || 'random',
+        expiresAtIso:
+          statusData.expires_at || new Date(Date.now() + 30000).toISOString(),
+        selfAccepted: Boolean(statusData.self_accepted),
+        peerAccepted: Boolean(statusData.peer_accepted),
+        score: statusData.score,
+      });
+      setMatchState(
+        statusData.self_accepted ? 'awaiting_peer_acceptance' : 'match_found'
+      );
+    } else if (statusData.status === 'QUEUED') {
+      setMatchState('queuing');
+    }
+  }, [completeMatchAndEnter]);
 
   // Listen to live WebSocket events from the real-time matching engine
   useEffect(() => {
-    // Check initial match status on mount
-    getMatchStatus().then((statusData) => {
-      if (statusData && statusData.status === 'MATCH_FOUND' && statusData.peer) {
-        setProposal({
-          matchId: statusData.match_id,
-          peer: statusData.peer,
-          topic: statusData.peer.headline || 'Spontaneous Networking Session',
-          mode: statusData.mode || 'random',
-          expiresAtIso: statusData.expires_at || new Date(Date.now() + 30000).toISOString(),
-          selfAccepted: !!statusData.self_accepted,
-          peerAccepted: !!statusData.peer_accepted,
-          score: statusData.score,
-        });
-        setMatchState(statusData.self_accepted ? 'awaiting_peer_acceptance' : 'match_found');
-      } else if (statusData && statusData.status === 'QUEUED') {
-        setMatchState('queuing');
-      }
-    });
+    enteredConversationRef.current = null;
+    syncFromServer();
 
-    const unsub = matchingWs.onEvent((event) => {
+    const unsubWs = matchingWs.onEvent((event) => {
       if (event.type === 'matching.found') {
+        setErrorMessage(null);
         setProposal({
           matchId: event.match_id,
           peer: event.peer,
-          topic: event.peer?.headline || activeTopic || 'Spontaneous Networking Session',
+          topic:
+            event.topic ||
+            activeTopicRef.current ||
+            event.peer?.headline ||
+            'Spontaneous Networking Session',
           mode: event.mode || 'random',
-          expiresAtIso: event.expires_at || new Date(Date.now() + 30000).toISOString(),
+          expiresAtIso:
+            event.expires_at || new Date(Date.now() + 30000).toISOString(),
           selfAccepted: false,
           peerAccepted: false,
           score: event.score,
@@ -117,9 +162,11 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
       } else if (event.type === 'matching.peer_accepted') {
         setProposal((prev) => (prev ? { ...prev, peerAccepted: true } : prev));
       } else if (event.type === 'matching.completed') {
-        if (event.peer || proposal?.peer) {
-          onEnterChat(event.peer || proposal?.peer, activeTopic || 'Spontaneous Networking Session');
-        }
+        completeMatchAndEnter(
+          event.peer || proposalRef.current?.peer,
+          event.topic || proposalRef.current?.topic,
+          event.conversation_id
+        );
       } else if (event.type === 'matching.rejected') {
         setProposal(null);
         setMatchState('idle');
@@ -132,20 +179,34 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
       }
     });
 
-    return () => {
-      unsub();
-    };
-  }, [activeTopic, onEnterChat, proposal?.peer]);
+    const unsubConn = matchingWs.onConnectionChange((connected) => {
+      if (connected) {
+        syncFromServer();
+      }
+    });
 
-  // Dev testing simulation only when dev_flow=1 is explicitly requested
+    return () => {
+      unsubWs();
+      unsubConn();
+    };
+  }, [completeMatchAndEnter, syncFromServer]);
+
+  // Resilient fallback polling while queuing or waiting for mutual acceptance
   useEffect(() => {
-    if (isDevTestingEnabled && matchState === 'queuing') {
-      const timer = setTimeout(() => {
-        setMatchState('match_found');
-      }, 2500);
-      return () => clearTimeout(timer);
+    if (
+      matchState !== 'queuing' &&
+      matchState !== 'match_found' &&
+      matchState !== 'awaiting_peer_acceptance'
+    ) {
+      return;
     }
-  }, [isDevTestingEnabled, matchState]);
+
+    const timer = setInterval(() => {
+      syncFromServer();
+    }, 2500);
+
+    return () => clearInterval(timer);
+  }, [matchState, syncFromServer]);
 
   useEffect(() => {
     setRandomAudience(defaultAudience);
@@ -168,46 +229,46 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         ? `Spontaneous Conversation · ${randomAudience}`
         : topic.trim() || selectedInterests.join(', ') || 'General Discussion';
 
+    enteredConversationRef.current = null;
+    setErrorMessage(null);
     setActiveTopic(chosenTopic);
     setMatchState('queuing');
 
     try {
-      await joinMatchingQueue(mode);
-    } catch {
-      // In dev testing mode with dev_flow=1, fall back to mock peer if backend is offline
-      if (isDevTestingEnabled) {
-        const matchedPeer =
-          mode === 'random' && randomAudience === 'Professionals'
-            ? prototypePeers[0]
-            : prototypePeers[1] ?? prototypePeers[0];
-        setProposal({
-          matchId: `match_proto_${Date.now()}`,
-          peer: matchedPeer,
-          topic: chosenTopic,
-          mode,
-          expiresAtIso: new Date(Date.now() + 30000).toISOString(),
-          selfAccepted: false,
-          peerAccepted: false,
-        });
-      } else {
-        setMatchState('error');
-      }
+      await joinMatchingQueue(mode, chosenTopic);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to reach matching queue.'
+      );
+      setMatchState('error');
     }
   };
 
   const handleAcceptMatch = async () => {
     if (!proposal) return;
+    setErrorMessage(null);
     try {
-      await acceptMatchProposal(proposal.matchId);
-      setProposal({ ...proposal, selfAccepted: true });
+      const res = await acceptMatchProposal(proposal.matchId);
+      if (res?.status === 'COMPLETED' && res?.data?.conversation_id) {
+        completeMatchAndEnter(
+          res.data.peer || proposal.peer,
+          res.data.topic || proposal.topic,
+          res.data.conversation_id
+        );
+        return;
+      }
+      setProposal((prev) => (prev ? { ...prev, selfAccepted: true } : prev));
       setMatchState('awaiting_peer_acceptance');
-    } catch {
-      setProposal({ ...proposal, selfAccepted: true });
-      setMatchState('awaiting_peer_acceptance');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Could not accept match proposal.'
+      );
+      setMatchState('error');
     }
   };
 
   const handleDeclineMatch = async () => {
+    setErrorMessage(null);
     if (proposal) {
       await rejectMatchProposal(proposal.matchId).catch(() => {});
     } else if (matchState === 'queuing') {
@@ -221,38 +282,6 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   if (matchState !== 'idle') {
     return (
       <div className="max-w-xl mx-auto py-6 space-y-6">
-        {/* Prototype State Switcher: Only displayed if dev_flow=1 is passed for internal testing */}
-        {isDevTestingEnabled && (
-          <div className="p-3.5 rounded-xl bg-[#111522] border border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-[#9299AC] font-medium">Dev State Override:</span>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  ['queuing', 'Searching'],
-                  ['match_found', 'Match Found'],
-                  ['awaiting_peer_acceptance', 'Mutual Wait'],
-                  ['no_match', 'No Match'],
-                  ['timeout', 'Timeout'],
-                  ['error', 'Error'],
-                ] as [MatchLifecycleState, string][]
-              ).map(([st, label]) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setMatchState(st)}
-                  className={`px-2.5 py-1.5 rounded-lg font-medium whitespace-nowrap cursor-pointer transition ${
-                    matchState === st
-                      ? 'bg-[#7667F7] text-[#F5F6FA]'
-                      : 'bg-white/[0.04] text-[#9299AC] hover:text-[#F5F6FA]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         {matchState === 'queuing' && (
           <Card className="p-8 text-center space-y-6">
             <div className="relative mx-auto h-20 w-20 flex items-center justify-center">
@@ -273,14 +302,6 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
               <Button variant="outline" onClick={handleDeclineMatch}>
                 Cancel Matching
               </Button>
-              {isDevTestingEnabled && (
-                <Button
-                  variant="secondary"
-                  onClick={() => setMatchState('match_found')}
-                >
-                  Force Match Found
-                </Button>
-              )}
             </div>
           </Card>
         )}
@@ -322,14 +343,18 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
                 </p>
               </div>
 
-              <p className="text-sm text-[#9299AC] leading-relaxed">
-                {proposal.peer.bio}
-              </p>
+              {proposal.peer.bio && (
+                <p className="text-sm text-[#9299AC] leading-relaxed">
+                  {proposal.peer.bio}
+                </p>
+              )}
 
-              <p className="text-xs text-[#9299AC]">
-                <span className="text-[#F5F6FA] font-medium">Interests: </span>
-                {proposal.peer.interests.join(' · ')}
-              </p>
+              {proposal.peer.interests?.length > 0 && (
+                <p className="text-xs text-[#9299AC]">
+                  <span className="text-[#F5F6FA] font-medium">Interests: </span>
+                  {proposal.peer.interests.join(' · ')}
+                </p>
+              )}
 
               {matchState === 'match_found' ? (
                 <div className="grid sm:grid-cols-2 gap-3 pt-2">
@@ -350,10 +375,10 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
                   </div>
                   <Button
                     size="sm"
-                    variant="secondary"
-                    onClick={() => onEnterChat(proposal.peer, proposal.topic)}
+                    variant="outline"
+                    onClick={handleDeclineMatch}
                   >
-                    Open Text Chat
+                    Cancel
                   </Button>
                 </div>
               )}
@@ -375,8 +400,8 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
             kind="empty"
             title="Match request timed out"
             description="The proposal window expired before both participants confirmed."
-            actionLabel="Search Again"
-            onAction={() => setMatchState('queuing')}
+            actionLabel="Back to Lobby"
+            onAction={() => setMatchState('idle')}
           />
         )}
 
@@ -384,9 +409,16 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
           <StateView
             kind="error"
             title="Unable to reach matching queue"
-            description="Connection to the matching service failed. Please retry in a moment."
+            description={
+              errorMessage ||
+              'Connection to the matching service failed. Please retry in a moment.'
+            }
             actionLabel="Back to Lobby"
-            onAction={() => setMatchState('idle')}
+            onAction={() => {
+              setErrorMessage(null);
+              setProposal(null);
+              setMatchState('idle');
+            }}
           />
         )}
       </div>
@@ -439,7 +471,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
             <span className="tabular-nums">
               {liveOnlineCount !== null
                 ? `${liveOnlineCount} available`
-                : 'Lobby ready · Live queue requires backend'}
+                : 'Connecting to lobby...'}
             </span>
           </div>
         </div>

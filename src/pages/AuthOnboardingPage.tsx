@@ -12,10 +12,12 @@ import { Card } from '../components/ui/Card';
 import { Avatar } from '../components/ui/Avatar';
 import {
   AuthError,
-  getMeApi,
+  getMeFullApi,
   loginApi,
   registerApi,
+  updateProfileApi,
 } from '../services/authApi';
+import { OwnAccountSettings } from '../types/domain';
 
 const ALL_INTERESTS: InterestTag[] = [
   'Technology',
@@ -43,7 +45,7 @@ const CATEGORIES: { id: AccountCategory; desc: string }[] = [
 
 interface AuthOnboardingPageProps {
   initialMode?: 'register' | 'login';
-  onComplete: (profile: UserProfile, email: string) => void;
+  onComplete: (profile: UserProfile, email: string, settings?: OwnAccountSettings) => void;
   onBackToLanding: () => void;
 }
 
@@ -126,8 +128,8 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
       setIsSubmitting(true);
       try {
         await loginApi({ email: email.trim(), password });
-        const profile = await getMeApi();
-        onComplete(profile, email.trim());
+        const { profile, settings } = await getMeFullApi();
+        onComplete(profile, email.trim(), settings);
       } catch (err) {
         if (err instanceof AuthError) {
           setAuthError(err.detail);
@@ -153,25 +155,50 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
         email: email.trim(),
         password,
         displayName: displayName.trim(),
+        age: isAdult ? 18 : undefined,
       });
 
-      onComplete(
-        {
-          id: regUser.id,
-          displayName: displayName.trim() || regUser.display_name,
-          avatarUrl,
+      const resolvedHeadline = headline.trim() || `${category} on Studable`;
+      const resolvedBio =
+        bio.trim() || 'Curious to exchange ideas and learn from new perspectives.';
+
+      // Persist onboarding profile, interests, and matching preferences to PostgreSQL
+      try {
+        const { profile, settings } = await updateProfileApi({
+          display_name: displayName.trim() || regUser.display_name,
           category,
-          headline: headline.trim() || `${category} on Studable`,
-          bio: bio.trim() || 'Curious to exchange ideas and learn from new perspectives.',
-          skills: [],
+          headline: resolvedHeadline,
+          bio: resolvedBio,
+          preferred_audience: preferredAudience,
+          preferred_language: preferredLanguage,
+          default_matching_mode: matchingMode,
           interests,
           languages: [preferredLanguage],
-          connectionCount: 0,
-          isVerified: false,
-          role: (regUser.role as 'member' | 'admin') || 'member',
-        },
-        email.trim()
-      );
+        });
+        onComplete(
+          { ...profile, avatarUrl: profile.avatarUrl || avatarUrl },
+          email.trim(),
+          settings
+        );
+      } catch {
+        onComplete(
+          {
+            id: regUser.id,
+            displayName: displayName.trim() || regUser.display_name,
+            avatarUrl,
+            category,
+            headline: resolvedHeadline,
+            bio: resolvedBio,
+            skills: [],
+            interests,
+            languages: [preferredLanguage],
+            connectionCount: 0,
+            isVerified: false,
+            role: (regUser.role as 'member' | 'admin') || 'member',
+          },
+          email.trim()
+        );
+      }
     } catch (err) {
       if (err instanceof AuthError) {
         setOnboardingError(err.detail);

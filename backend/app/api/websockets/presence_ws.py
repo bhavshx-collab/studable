@@ -136,8 +136,8 @@ async def presence_websocket(
         return
 
     origin = websocket.headers.get("origin")
-    if origin and settings.ENVIRONMENT == "production":
-        if origin not in settings.CORS_ORIGINS:
+    if origin and settings.is_production:
+        if origin.strip().rstrip("/") not in settings.CORS_ORIGINS:
             await websocket.close(code=1008, reason="Origin not allowed")
             return
 
@@ -182,7 +182,7 @@ async def presence_websocket(
         finally:
             try:
                 await pubsub.unsubscribe(channel)
-                await pubsub.close()
+                await pubsub.aclose()
             except Exception:
                 pass
 
