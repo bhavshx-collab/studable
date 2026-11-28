@@ -42,6 +42,9 @@ class JoinQueueRequest(BaseModel):
         pattern="^(random|interest)$",
     )
     topic: Optional[str] = Field(None, max_length=255)
+    audience: Optional[str] = Field(None, pattern="^(Students|Professionals|Anyone)$")
+    language: Optional[str] = Field(None, max_length=32)
+    interests: Optional[List[str]] = None
 
 
 class MatchActionResponse(BaseModel):
@@ -59,7 +62,16 @@ async def join_matching_queue(
     redis: Redis = Depends(get_redis),
 ) -> MatchActionResponse:
     """Enter the matching queue in 'random' or 'interest' mode."""
-    ok, err, info = await join_queue(redis, db, current_user.id, body.mode, topic=body.topic)
+    ok, err, info = await join_queue(
+        redis,
+        db,
+        current_user.id,
+        body.mode,
+        topic=body.topic,
+        audience=body.audience,
+        language=body.language,
+        interests=body.interests,
+    )
     if not ok:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

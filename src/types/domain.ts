@@ -36,6 +36,7 @@ export interface UserProfile {
   languages: string[];
   connectionCount: number;
   isVerified?: boolean;
+  isSuspended?: boolean;
   role?: 'member' | 'admin';
   presenceStatus?: PresenceStatus;
 }

@@ -7,20 +7,22 @@ import {
   Shield,
   Users,
 } from 'lucide-react';
-import { ModerationReport, UserProfile } from '../types/domain';
+import { ModerationReport, PlatformMetrics, UserProfile } from '../types/domain';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import {
+  getAdminMetricsApi,
   getAdminReportsApi,
+  getAdminUsersApi,
   resolveReportApi,
   suspendUserApi,
   unsuspendUserApi,
 } from '../services/messagingService';
 
 interface AdminDashboardPageProps {
-  reports: ModerationReport[];
-  users: UserProfile[];
-  onUpdateReportStatus: (
+  reports?: ModerationReport[];
+  users?: UserProfile[];
+  onUpdateReportStatus?: (
     reportId: string,
     status: ModerationReport['status']
   ) => void;
@@ -28,34 +30,81 @@ interface AdminDashboardPageProps {
 }
 
 export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
-  reports,
-  users,
+  reports = [],
+  users = [],
   onUpdateReportStatus,
   onExitAdmin,
 }) => {
   const [liveReports, setLiveReports] = useState<ModerationReport[]>(reports);
+  const [liveUsers, setLiveUsers] = useState<UserProfile[]>(users);
+  const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
   const [query, setQuery] = useState('');
   const [suspendedIds, setSuspendedIds] = useState<string[]>([]);
-  const [history, setHistory] = useState<string[]>([
-    'Issued formal warning to Dev P. (rep_900) · Yesterday',
-  ]);
+  const [history, setHistory] = useState<string[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     getAdminReportsApi()
       .then((data) => {
-        if (data && data.length > 0) {
-          setLiveReports(data);
-        }
+        setLiveReports(data);
+        const resolved = data
+          .filter((r) => r.status !== 'pending')
+          .slice(0, 8)
+          .map(
+            (r) =>
+              `Report ${r.id.slice(0, 8)} (${r.reportedUserName}): ${r.status.replace(
+                '_',
+                ' '
+              )}`
+          );
+        setHistory(resolved);
+      })
+      .catch(() => {});
+
+    getAdminMetricsApi()
+      .then((m) => {
+        if (m) setMetrics(m);
+      })
+      .catch(() => {});
+
+    getAdminUsersApi('')
+      .then((userList) => {
+        setLiveUsers(userList);
+        setSuspendedIds(userList.filter((u) => u.isSuspended).map((u) => u.id));
       })
       .catch(() => {});
   }, []);
 
-  const handleReportAction = (
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      getAdminUsersApi(query)
+        .then((userList) => {
+          setLiveUsers(userList);
+          setSuspendedIds((prev) => {
+            const next = new Set(prev);
+            for (const u of userList) {
+              if (u.isSuspended) next.add(u.id);
+              else next.delete(u.id);
+            }
+            return Array.from(next);
+          });
+        })
+        .catch(() => {});
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const handleReportAction = async (
     report: ModerationReport,
     action: 'resolved_suspended' | 'dismissed'
   ) => {
-    onUpdateReportStatus(report.id, action);
-    resolveReportApi(report.id, action).catch(() => {});
+    setActionError(null);
+    const ok = await resolveReportApi(report.id, action);
+    if (!ok) {
+      setActionError('Failed to resolve report. Check admin authorization.');
+      return;
+    }
+    onUpdateReportStatus?.(report.id, action);
     setLiveReports((prev) =>
       prev.map((r) => (r.id === report.id ? { ...r, status: action } : r))
     );
@@ -66,23 +115,26 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           : [...prev, report.reportedUserId]
       );
       setHistory((prev) => [
-        `Suspended ${report.reportedUserName} (${report.id}) · Just now`,
+        `Suspended ${report.reportedUserName} (${report.id.slice(0, 8)}) · Just now`,
         ...prev,
       ]);
     } else {
       setHistory((prev) => [
-        `Dismissed report ${report.id} · Just now`,
+        `Dismissed report ${report.id.slice(0, 8)} · Just now`,
         ...prev,
       ]);
     }
   };
 
-  const toggleUserSuspension = (user: UserProfile) => {
+  const toggleUserSuspension = async (user: UserProfile) => {
+    setActionError(null);
     const isSuspended = suspendedIds.includes(user.id);
-    if (isSuspended) {
-      unsuspendUserApi(user.id).catch(() => {});
-    } else {
-      suspendUserApi(user.id).catch(() => {});
+    const ok = isSuspended
+      ? await unsuspendUserApi(user.id)
+      : await suspendUserApi(user.id);
+    if (!ok) {
+      setActionError(`Failed to ${isSuspended ? 'unsuspend' : 'suspend'} user.`);
+      return;
     }
     setSuspendedIds((prev) =>
       isSuspended ? prev.filter((id) => id !== user.id) : [...prev, user.id]
@@ -93,9 +145,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     ]);
   };
 
-  const filteredUsers = users.filter(
+  const filteredUsers = liveUsers.filter(
     (u) =>
       u.displayName.toLowerCase().includes(query.toLowerCase()) ||
+      u.headline.toLowerCase().includes(query.toLowerCase()) ||
       u.category.toLowerCase().includes(query.toLowerCase())
   );
 
@@ -122,13 +175,50 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       </header>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-8 py-8 space-y-8">
-        {/* Metrics */}
+        {actionError && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-[#F16C79]/10 border border-[#F16C79]/30 text-xs text-[#F16C79]"
+          >
+            {actionError}
+          </div>
+        )}
+
+        {/* Metrics from PostgreSQL */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {[
-            { label: 'Total Registered Users', value: '1,420' },
-            { label: 'Active Users (24h)', value: '312' },
-            { label: 'Total Matches', value: '4,890' },
-            { label: 'Total Conversations', value: '3,742' },
+            {
+              label: 'Total Registered Users',
+              value:
+                metrics?.totalRegisteredUsers !== null &&
+                metrics?.totalRegisteredUsers !== undefined
+                  ? String(metrics.totalRegisteredUsers)
+                  : '—',
+            },
+            {
+              label: 'Active Users (24h)',
+              value:
+                metrics?.activeUsers24h !== null &&
+                metrics?.activeUsers24h !== undefined
+                  ? String(metrics.activeUsers24h)
+                  : '—',
+            },
+            {
+              label: 'Total Matches',
+              value:
+                metrics?.totalMatches !== null &&
+                metrics?.totalMatches !== undefined
+                  ? String(metrics.totalMatches)
+                  : '—',
+            },
+            {
+              label: 'Total Conversations',
+              value:
+                metrics?.totalConversations !== null &&
+                metrics?.totalConversations !== undefined
+                  ? String(metrics.totalConversations)
+                  : '—',
+            },
             {
               label: 'Pending Reports',
               value: String(pendingCount),
@@ -152,51 +242,59 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           {/* Report Management Queue */}
           <div className="lg:col-span-7 space-y-4">
             <h2 className="text-base font-semibold">Report Management Queue</h2>
-            {liveReports.map((rep) => (
-              <Card key={rep.id} className="space-y-3 p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm">
-                    <span className="font-semibold">{rep.reportedUserName}</span>
-                    <span
-                      className={`text-xs font-medium ${
-                        rep.status === 'pending'
-                          ? 'text-[#F16C79]'
-                          : 'text-[#30C48D]'
-                      }`}
-                    >
-                      · {rep.status.replace('_', ' ')}
+            {liveReports.length === 0 ? (
+              <Card className="p-6 text-center text-xs text-[#9299AC]">
+                No moderation reports submitted yet.
+              </Card>
+            ) : (
+              liveReports.map((rep) => (
+                <Card key={rep.id} className="space-y-3 p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm">
+                      <span className="font-semibold">{rep.reportedUserName}</span>
+                      <span
+                        className={`text-xs font-medium ${
+                          rep.status === 'pending'
+                            ? 'text-[#F16C79]'
+                            : 'text-[#30C48D]'
+                        }`}
+                      >
+                        · {rep.status.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <span className="font-mono text-xs text-[#9299AC] tabular-nums">
+                      {new Date(rep.createdAt).toLocaleString()}
                     </span>
                   </div>
-                  <span className="font-mono text-xs text-[#9299AC] tabular-nums">
-                    {rep.createdAt}
-                  </span>
-                </div>
-                <p className="text-xs font-medium text-[#F5F6FA]">{rep.reason}</p>
-                <p className="text-xs text-[#9299AC] leading-relaxed">
-                  {rep.details}
-                </p>
-                {rep.status === 'pending' && (
-                  <div className="flex justify-end gap-2 pt-3 border-t border-white/[0.06]">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleReportAction(rep, 'dismissed')}
-                    >
-                      <CheckCircle className="h-3.5 w-3.5" /> Dismiss
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      onClick={() =>
-                        handleReportAction(rep, 'resolved_suspended')
-                      }
-                    >
-                      <Ban className="h-3.5 w-3.5" /> Suspend User
-                    </Button>
-                  </div>
-                )}
-              </Card>
-            ))}
+                  <p className="text-xs font-medium text-[#F5F6FA]">{rep.reason}</p>
+                  {rep.details && (
+                    <p className="text-xs text-[#9299AC] leading-relaxed">
+                      {rep.details}
+                    </p>
+                  )}
+                  {rep.status === 'pending' && (
+                    <div className="flex justify-end gap-2 pt-3 border-t border-white/[0.06]">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleReportAction(rep, 'dismissed')}
+                      >
+                        <CheckCircle className="h-3.5 w-3.5" /> Dismiss
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() =>
+                          handleReportAction(rep, 'resolved_suspended')
+                        }
+                      >
+                        <Ban className="h-3.5 w-3.5" /> Suspend User
+                      </Button>
+                    </div>
+                  )}
+                </Card>
+              ))
+            )}
           </div>
 
           {/* User Search + Moderation History */}
@@ -211,7 +309,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search by name or category..."
+                  placeholder="Search by name, username, or email..."
                   aria-label="Search users"
                   className="w-full h-11 pl-10 pr-3 rounded-xl bg-[#0B0D14] border border-white/10 text-xs text-[#F5F6FA]"
                 />
@@ -231,7 +329,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       >
                         <div className="min-w-0">
                           <p className="font-medium truncate">{u.displayName}</p>
-                          <p className="text-[#9299AC] truncate">{u.category}</p>
+                          <p className="text-[#9299AC] truncate">{u.headline || u.category}</p>
                         </div>
                         <Button
                           size="sm"
@@ -249,13 +347,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
             <Card className="space-y-3 p-5">
               <h2 className="text-sm font-semibold">Moderation History</h2>
-              <ul className="divide-y divide-white/[0.06] text-xs text-[#9299AC]">
-                {history.map((entry, idx) => (
-                  <li key={idx} className="py-2.5 first:pt-0 last:pb-0">
-                    {entry}
-                  </li>
-                ))}
-              </ul>
+              {history.length === 0 ? (
+                <p className="text-xs text-[#9299AC]">
+                  No resolved moderation actions recorded yet.
+                </p>
+              ) : (
+                <ul className="divide-y divide-white/[0.06] text-xs text-[#9299AC]">
+                  {history.map((entry, idx) => (
+                    <li key={idx} className="py-2.5 first:pt-0 last:pb-0">
+                      {entry}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </Card>
           </div>
         </div>

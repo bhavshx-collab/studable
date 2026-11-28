@@ -464,7 +464,7 @@ export async function getAdminReportsApi(): Promise<ModerationReport[]> {
     return rows.map((r: any) => ({
       id: r.id,
       reportedUserId: r.reported_user_id || '',
-      reportedUserName: r.reported_user_id || 'User',
+      reportedUserName: r.reported_user_name || r.reported_user_id || 'User',
       reporterId: r.reporter_id || '',
       reason: r.reason,
       details: r.details || '',
@@ -517,6 +517,35 @@ export async function unsuspendUserApi(userId: string): Promise<boolean> {
   }
 }
 
+export async function getAdminUsersApi(query = ''): Promise<UserProfile[]> {
+  if (!getAccessToken()) return [];
+  try {
+    const url = buildApiUrl('/api/v1/admin/users', {
+      q: query.trim() || undefined,
+      limit: 50,
+    });
+    const res = await apiFetch(url, { method: 'GET' });
+    if (!res.ok) return [];
+    const rows = await res.json();
+    return rows.map((u: any) => ({
+      id: u.id,
+      displayName: u.display_name || u.username,
+      category: 'Student' as const,
+      headline: `@${u.username}`,
+      bio: '',
+      skills: [],
+      interests: [],
+      languages: [],
+      connectionCount: 0,
+      isVerified: Boolean(u.is_verified),
+      isSuspended: Boolean(u.is_suspended),
+      role: u.role === 'admin' ? 'admin' : 'member',
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function getAdminMetricsApi(): Promise<PlatformMetrics | null> {
   if (!getAccessToken()) return null;
   try {
@@ -524,10 +553,10 @@ export async function getAdminMetricsApi(): Promise<PlatformMetrics | null> {
     if (!res.ok) return null;
     const m = await res.json();
     return {
-      totalRegisteredUsers: m.total_users,
-      activeUsers24h: m.total_users,
-      totalMatches: m.total_matches,
-      totalConversations: m.total_conversations,
+      totalRegisteredUsers: m.total_users ?? 0,
+      activeUsers24h: m.active_users_24h ?? m.total_users ?? 0,
+      totalMatches: m.total_matches ?? 0,
+      totalConversations: m.total_conversations ?? 0,
     };
   } catch {
     return null;

@@ -18,6 +18,7 @@ process.env.BACKEND_URL = 'https://studableapi-production.up.railway.app';
 const apiConfig = await import('../src/services/apiConfig.ts');
 const authApi = await import('../src/services/authApi.ts');
 const messagingSvc = await import('../src/services/messagingService.ts');
+const connectionSvc = await import('../src/services/connectionService.ts');
 
 function makeFakeJwt(expOffsetSeconds: number, sub = 'user-123'): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
@@ -165,4 +166,139 @@ test('messagingWs signals false when closed so REST fallback executes', () => {
   messagingSvc.messagingWs.disconnect();
   const sent = messagingSvc.messagingWs.sendMessage('conv-uuid-123', 'Hello', 'cmsg-1');
   assert.equal(sent, false);
+});
+
+test('apiConfig uses same-origin Vercel proxy for HTTP and direct wss:// for WebSockets on *.vercel.app', () => {
+  const prevBackend = process.env.BACKEND_URL;
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  try {
+    delete process.env.BACKEND_URL;
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        hostname: 'studable-eight.vercel.app',
+        protocol: 'https:',
+        host: 'studable-eight.vercel.app',
+      },
+    };
+    assert.equal(apiConfig.getApiBaseUrl(), '');
+    assert.equal(apiConfig.getWsBaseUrl(), 'wss://studableapi-production.up.railway.app');
+  } finally {
+    if (prevBackend !== undefined) {
+      process.env.BACKEND_URL = prevBackend;
+    }
+    if (prevWindow !== undefined) {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    } else {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  }
+});
+
+test('connectionService endpoints include Authorization header and credentials include', async () => {
+  const originalFetch = globalThis.fetch;
+  const seenCalls: Array<{ url: string; method: string; auth: string | null; creds: RequestCredentials | undefined }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    seenCalls.push({
+      url,
+      method: init?.method || 'GET',
+      auth: headers.get('Authorization'),
+      creds: init?.credentials,
+    });
+
+    if (url.endsWith('/api/v1/connections/request')) {
+      return new Response(
+        JSON.stringify({
+          id: 'conn-1',
+          status: 'pending_outgoing',
+          shared_topic: 'Rust',
+          user: {
+            id: 'peer-1',
+            displayName: 'Peer One',
+            category: 'Student',
+            headline: 'H',
+            bio: '',
+            skills: [],
+            interests: [],
+            languages: ['English'],
+            connectionCount: 0,
+          },
+        }),
+        { status: 201 }
+      );
+    }
+    if (url.endsWith('/api/v1/connections/conn-1/accept')) {
+      return new Response(
+        JSON.stringify({
+          id: 'conn-1',
+          status: 'accepted',
+          connected_at: '2026-11-28T10:00:00Z',
+          user: {
+            id: 'peer-1',
+            displayName: 'Peer One',
+            category: 'Student',
+            headline: 'H',
+            bio: '',
+            skills: [],
+            interests: [],
+            languages: ['English'],
+            connectionCount: 1,
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.endsWith('/api/v1/connections/with/peer-1/conversation')) {
+      return new Response(
+        JSON.stringify({ id: 'conv-direct-1', status: 'active', created_at: '2026-11-28T10:00:00Z' }),
+        { status: 200 }
+      );
+    }
+    if (url.endsWith('/api/v1/notifications')) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 'notif-1',
+            type: 'connection_request',
+            title: 'New connection request',
+            description: 'Peer sent request',
+            timestamp: '2026-11-28T10:00:00Z',
+            read: false,
+            relatedUserId: 'peer-1',
+          },
+        ]),
+        { status: 200 }
+      );
+    }
+    return new Response('[]', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const token = makeFakeJwt(900, 'user-self');
+    authApi.setAccessToken(token);
+
+    const created = await connectionSvc.requestConnectionApi('peer-1', 'Rust');
+    assert.equal(created.status, 'pending_outgoing');
+
+    const accepted = await connectionSvc.acceptConnectionApi('conn-1');
+    assert.equal(accepted.status, 'accepted');
+
+    const conv = await connectionSvc.openConnectionChatApi('peer-1');
+    assert.equal(conv?.id, 'conv-direct-1');
+
+    const notifs = await connectionSvc.getNotificationsApi();
+    assert.equal(notifs.length, 1);
+    assert.equal(notifs[0].read, false);
+
+    assert.equal(seenCalls.length, 4);
+    for (const c of seenCalls) {
+      assert.equal(c.auth, `Bearer ${token}`);
+      assert.equal(c.creds, 'include');
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    authApi.setAccessToken(null);
+  }
 });

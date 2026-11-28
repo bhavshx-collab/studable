@@ -13,8 +13,10 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { AppShell, AppRoute } from './components/layout/AppShell';
 import {
+  AppNotification,
   AudiencePreference,
   ChatMessage,
+  ConnectionRecord,
   OwnAccountSettings,
   UserProfile,
 } from './types/domain';
@@ -32,6 +34,7 @@ import { StateView } from './components/ui/StateView';
 import { BrowserRouter, useRouter } from './router/Router';
 import { AdminGuard } from './router/AdminGuard';
 import {
+  AuthError,
   getAccessToken,
   getMeFullApi,
   logoutApi,
@@ -51,11 +54,24 @@ import {
   messagingWs,
   reportUserApi,
   sendMessageApi,
+  unblockUserApi,
 } from './services/messagingService';
+import {
+  acceptConnectionApi,
+  getBlockedUsersApi,
+  getConnectionsApi,
+  getNotificationsApi,
+  markAllNotificationsReadApi,
+  markNotificationReadApi,
+  openConnectionChatApi,
+  rejectConnectionApi,
+  removeConnectionApi,
+  requestConnectionApi,
+} from './services/connectionService';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type AuthStatus = 'pending' | 'authenticated' | 'unauthenticated';
+type AuthStatus = 'pending' | 'authenticated' | 'unauthenticated' | 'network_error';
 
 const PRIVATE_ROUTES: AppRoute[] = [
   'dashboard',
@@ -174,10 +190,18 @@ function AppRoutes() {
   const [endedConversations, setEndedConversations] = useState<Record<string, boolean>>({});
   const [liveOnlineCount, setLiveOnlineCount] = useState<number | null>(null);
 
-  // ── Navigation state ───────────────────────────────────────────────────────
+  // ── Navigation, Connections & Notification State ───────────────────────────
   const [lobbyAudience, setLobbyAudience] = useState<AudiencePreference>('Anyone');
   const [lobbyTopic, setLobbyTopic] = useState('Building reliable real-world AI products');
   const [inspectedPeer, setInspectedPeer] = useState<UserProfile | null>(null);
+  const [connections, setConnections] = useState<ConnectionRecord[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [blockedUsers, setBlockedUsers] = useState<UserProfile[]>([]);
+  const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(null);
+  const [actionBanner, setActionBanner] = useState<{
+    kind: 'error' | 'success';
+    text: string;
+  } | null>(null);
 
   // Refs for real-time WebSocket event handlers (prevents stale closures)
   const currentUserRef = useRef<UserProfile | null>(null);
@@ -186,6 +210,12 @@ function AppRoutes() {
   activeConversationIdRef.current = activeConversationId;
   const pathnameRef = useRef<string>(pathname);
   pathnameRef.current = pathname;
+
+  useEffect(() => {
+    if (!actionBanner) return;
+    const t = setTimeout(() => setActionBanner(null), 4000);
+    return () => clearTimeout(t);
+  }, [actionBanner]);
 
   // ── WebSocket lifecycle helpers ────────────────────────────────────────────
 
@@ -210,6 +240,17 @@ function AppRoutes() {
     }));
   }, []);
 
+  const refreshSocialState = useCallback(async () => {
+    const [conns, notifs, blocked] = await Promise.all([
+      getConnectionsApi(),
+      getNotificationsApi(),
+      getBlockedUsersApi(),
+    ]);
+    setConnections(conns);
+    setNotifications(notifs);
+    setBlockedUsers(blocked);
+  }, []);
+
   const hydrateUser = useCallback(
     async (profile: UserProfile, settings?: OwnAccountSettings) => {
       setCurrentUser(profile);
@@ -218,14 +259,24 @@ function AppRoutes() {
         setAccountSettings(settings);
       }
       setAuthStatus('authenticated');
+      setAuthErrorMessage(null);
       connectRealTimeServices();
 
       getLiveOnlineCount().then((count) => {
         if (count !== null) setLiveOnlineCount(count);
       });
 
-      // Restore active conversation & message history from PostgreSQL
-      const convs = await getConversationsApi();
+      // Restore active conversation, connections, notifications, and blocks from PostgreSQL
+      const [convs, conns, notifs, blocked] = await Promise.all([
+        getConversationsApi(),
+        getConnectionsApi(),
+        getNotificationsApi(),
+        getBlockedUsersApi(),
+      ]);
+      setConnections(conns);
+      setNotifications(notifs);
+      setBlockedUsers(blocked);
+
       const activeConv = convs.find((c) => c.status === 'active');
 
       if (activeConv) {
@@ -247,6 +298,7 @@ function AppRoutes() {
     setCurrentUser(null);
     currentUserRef.current = null;
     setAuthStatus('unauthenticated');
+    setAuthErrorMessage(null);
     setMessagesByConversation({});
     setTypingByConversation({});
     setEndedConversations({});
@@ -254,25 +306,50 @@ function AppRoutes() {
     activeConversationIdRef.current = null;
     setActiveChatPeer(null);
     setLiveOnlineCount(null);
+    setConnections([]);
+    setNotifications([]);
+    setBlockedUsers([]);
+    setInspectedPeer(null);
+    setActionBanner(null);
   }, [disconnectRealTimeServices]);
+
+  const restoreSession = useCallback(async () => {
+    setAuthStatus('pending');
+    setAuthErrorMessage(null);
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await refreshApi(); // single-flight cookie rotation -> sets in-memory access token
+        const { profile, settings } = await getMeFullApi();
+        await hydrateUser(profile, settings);
+        return;
+      } catch (err) {
+        const isDefinitiveAuthRejection =
+          err instanceof AuthError && (err.status === 401 || err.status === 403);
+        if (isDefinitiveAuthRejection) {
+          setCurrentUser(null);
+          currentUserRef.current = null;
+          setAuthStatus('unauthenticated');
+          return;
+        }
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 600 * attempt));
+          continue;
+        }
+        setAuthErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach Studable authentication servers.'
+        );
+        setAuthStatus('network_error');
+        return;
+      }
+    }
+  }, [hydrateUser]);
 
   // ── Session restore + Global WS Subscriptions on Mount ────────────────────
   useEffect(() => {
     let mounted = true;
-
-    const restoreSession = async () => {
-      try {
-        await refreshApi(); // single-flight cookie rotation -> sets in-memory access token
-        const { profile, settings } = await getMeFullApi();
-        if (!mounted) return;
-        await hydrateUser(profile, settings);
-      } catch {
-        if (mounted) {
-          setAuthStatus('unauthenticated');
-          setCurrentUser(null);
-        }
-      }
-    };
 
     restoreSession();
 
@@ -396,13 +473,33 @@ function AppRoutes() {
         }));
       } else if (evt.type === 'auth.session_revoked') {
         clearAuthState();
+      } else if (
+        evt.type === 'connection.requested' ||
+        evt.type === 'connection.accepted' ||
+        evt.type === 'connection.removed' ||
+        evt.type === 'notification.new'
+      ) {
+        refreshSocialState();
+        if (evt.type === 'connection.accepted' || evt.type === 'connection.removed') {
+          getMeFullApi()
+            .then(({ profile }) => {
+              if (mounted) {
+                setCurrentUser(profile);
+                currentUserRef.current = profile;
+              }
+            })
+            .catch(() => {});
+        }
       }
     });
 
     // Re-sync messages on WebSocket reconnect
     const unsubMsgConn = messagingWs.onConnectionChange((connected) => {
-      if (mounted && connected && activeConversationIdRef.current) {
-        syncConversationMessages(activeConversationIdRef.current);
+      if (mounted && connected) {
+        if (activeConversationIdRef.current) {
+          syncConversationMessages(activeConversationIdRef.current);
+        }
+        refreshSocialState();
       }
     });
 
@@ -414,7 +511,13 @@ function AppRoutes() {
       unsubMsgConn();
       disconnectRealTimeServices();
     };
-  }, [clearAuthState, disconnectRealTimeServices, hydrateUser, syncConversationMessages]);
+  }, [
+    clearAuthState,
+    disconnectRealTimeServices,
+    refreshSocialState,
+    restoreSession,
+    syncConversationMessages,
+  ]);
 
   // Sync messages & mark read whenever opening /messages on an active conversation
   useEffect(() => {
@@ -470,8 +573,16 @@ function AppRoutes() {
     [navigate, syncConversationMessages]
   );
 
-  const handleBlockUser = (peer: UserProfile) => {
-    blockUserApi(peer.id).catch(() => {});
+  const handleBlockUser = async (peer: UserProfile) => {
+    const ok = await blockUserApi(peer.id);
+    if (!ok) {
+      setActionBanner({ kind: 'error', text: `Could not block ${peer.displayName}.` });
+      return;
+    }
+    setBlockedUsers((prev) =>
+      prev.some((u) => u.id === peer.id) ? prev : [...prev, peer]
+    );
+    setConnections((prev) => prev.filter((c) => c.user.id !== peer.id));
     if (activeChatPeer?.id === peer.id) {
       if (activeConversationId) {
         setEndedConversations((prev) => ({ ...prev, [activeConversationId]: true }));
@@ -480,12 +591,168 @@ function AppRoutes() {
       setActiveConversationId(null);
       navigate('/connect');
     }
+    setActionBanner({ kind: 'success', text: `${peer.displayName} has been blocked.` });
   };
 
-  const handleReportUser = (peer: UserProfile, reason: string, details = '') => {
-    reportUserApi(peer.id, reason, details, activeConversationId || undefined).catch(
-      () => {}
+  const handleUnblockUser = async (userId: string) => {
+    const ok = await unblockUserApi(userId);
+    if (!ok) {
+      setActionBanner({ kind: 'error', text: 'Failed to unblock user.' });
+      return;
+    }
+    setBlockedUsers((prev) => prev.filter((u) => u.id !== userId));
+    setActionBanner({ kind: 'success', text: 'User unblocked.' });
+  };
+
+  const handleReportUser = async (peer: UserProfile, reason: string, details = '') => {
+    const ok = await reportUserApi(
+      peer.id,
+      reason,
+      details,
+      activeConversationId || undefined
     );
+    setActionBanner(
+      ok
+        ? { kind: 'success', text: 'Report submitted to Studable safety review.' }
+        : { kind: 'error', text: 'Could not submit report. Please try again.' }
+    );
+  };
+
+  const handleRequestConnection = async (peer: UserProfile, sharedTopic?: string) => {
+    try {
+      const record = await requestConnectionApi(peer.id, sharedTopic);
+      setConnections((prev) => {
+        const filtered = prev.filter((c) => c.user.id !== peer.id);
+        return [record, ...filtered];
+      });
+      if (record.status === 'accepted') {
+        getMeFullApi()
+          .then(({ profile }) => {
+            setCurrentUser(profile);
+            currentUserRef.current = profile;
+          })
+          .catch(() => {});
+        setActionBanner({
+          kind: 'success',
+          text: `You and ${peer.displayName} are now connected!`,
+        });
+      } else {
+        setActionBanner({
+          kind: 'success',
+          text: `Connection request sent to ${peer.displayName}.`,
+        });
+      }
+    } catch (err) {
+      setActionBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Failed to send connection request.',
+      });
+    }
+  };
+
+  const handleAcceptConnection = async (connectionId: string) => {
+    try {
+      const updated = await acceptConnectionApi(connectionId);
+      setConnections((prev) =>
+        prev.map((c) => (c.id === connectionId ? updated : c))
+      );
+      getMeFullApi()
+        .then(({ profile }) => {
+          setCurrentUser(profile);
+          currentUserRef.current = profile;
+        })
+        .catch(() => {});
+      getNotificationsApi().then(setNotifications);
+      setActionBanner({
+        kind: 'success',
+        text: `Connected with ${updated.user.displayName}.`,
+      });
+    } catch (err) {
+      setActionBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Failed to accept connection.',
+      });
+    }
+  };
+
+  const handleRejectOrRemoveConnection = async (connectionId: string) => {
+    const target = connections.find((c) => c.id === connectionId);
+    const ok =
+      target?.status === 'pending_incoming'
+        ? await rejectConnectionApi(connectionId)
+        : await removeConnectionApi(connectionId);
+    if (!ok) {
+      setActionBanner({ kind: 'error', text: 'Could not update connection.' });
+      return;
+    }
+    setConnections((prev) => prev.filter((c) => c.id !== connectionId));
+    getMeFullApi()
+      .then(({ profile }) => {
+        setCurrentUser(profile);
+        currentUserRef.current = profile;
+      })
+      .catch(() => {});
+  };
+
+  const handleOpenConnectionChat = async (peer: UserProfile) => {
+    const conv = await openConnectionChatApi(peer.id);
+    if (!conv) {
+      setActionBanner({
+        kind: 'error',
+        text: `Could not open chat with ${peer.displayName}.`,
+      });
+      return;
+    }
+    await handleEnterMatchedChat(
+      conv.peer || peer,
+      conv.topic || 'Direct Connection',
+      conv.id
+    );
+  };
+
+  const handleSkipToLobby = async () => {
+    const convId = activeConversationId;
+    if (convId && !endedConversations[convId]) {
+      setEndedConversations((prev) => ({ ...prev, [convId]: true }));
+      await endConversationApi(convId).catch(() => {});
+    }
+    setActiveConversationId(null);
+    activeConversationIdRef.current = null;
+    setActiveChatPeer(null);
+    navigate('/connect');
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    await markAllNotificationsReadApi();
+  };
+
+  const handleOpenNotification = async (notification: AppNotification) => {
+    if (!notification.read) {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notification.id ? { ...n, read: true } : n))
+      );
+      markNotificationReadApi(notification.id);
+    }
+    if (
+      notification.type === 'connection_request' ||
+      notification.type === 'connection_accepted'
+    ) {
+      navigate('/connections');
+      return;
+    }
+    if (notification.type === 'new_message') {
+      if (notification.relatedUserId) {
+        const acceptedConn = connections.find(
+          (c) => c.user.id === notification.relatedUserId && c.status === 'accepted'
+        );
+        if (acceptedConn) {
+          await handleOpenConnectionChat(acceptedConn.user);
+          return;
+        }
+      }
+      navigate('/messages');
+    }
   };
 
   const handleSendMessage = async (
@@ -577,23 +844,50 @@ function AppRoutes() {
 
   // ── 4. Admin Route ────────────────────────────────────────────────────────
   if (pathname === '/admin') {
+    if (authStatus === 'network_error') {
+      return (
+        <div className="min-h-screen bg-[#0B0D14] flex flex-col justify-center items-center px-4 py-12 text-[#F5F6FA]">
+          <StateView
+            kind="error"
+            title="Connection Interrupted"
+            description={
+              authErrorMessage ||
+              'Unable to reach Studable servers right now. Your session was not cleared.'
+            }
+            actionLabel="Retry Session Check"
+            onAction={restoreSession}
+          />
+        </div>
+      );
+    }
     if (authStatus !== 'authenticated' || !currentUser) {
       return <Redirect to="/login" replace />;
     }
     return (
       <AdminGuard currentUser={currentUser} onNavigateHome={() => navigate('/')}>
-        <AdminDashboardPage
-          reports={[]}
-          users={[]}
-          onUpdateReportStatus={() => {}}
-          onExitAdmin={() => navigate('/')}
-        />
+        <AdminDashboardPage onExitAdmin={() => navigate('/')} />
       </AdminGuard>
     );
   }
 
   // ── 5. Protected In-App Routes ─────────────────────────────────────────────
   if (currentRouteName) {
+    if (authStatus === 'network_error') {
+      return (
+        <div className="min-h-screen bg-[#0B0D14] flex flex-col justify-center items-center px-4 py-12 text-[#F5F6FA]">
+          <StateView
+            kind="error"
+            title="Connection Interrupted"
+            description={
+              authErrorMessage ||
+              'Unable to reach Studable servers right now. Your session was not cleared.'
+            }
+            actionLabel="Retry Session Check"
+            onAction={restoreSession}
+          />
+        </div>
+      );
+    }
     if (authStatus !== 'authenticated' || !currentUser) {
       return <Redirect to="/login" replace />;
     }
@@ -601,6 +895,23 @@ function AppRoutes() {
     const activeMessages = activeConversationId
       ? messagesByConversation[activeConversationId] ?? []
       : [];
+
+    const activePeerConn = activeChatPeer
+      ? connections.find((c) => c.user.id === activeChatPeer.id)
+      : undefined;
+    const isChatPeerConnected = activePeerConn?.status === 'accepted';
+    const isChatPeerPending =
+      activePeerConn?.status === 'pending_incoming' ||
+      activePeerConn?.status === 'pending_outgoing';
+
+    const viewedProfile = inspectedPeer ?? currentUser;
+    const viewedPeerConn = connections.find((c) => c.user.id === viewedProfile.id);
+    const isViewedPeerConnected = viewedPeerConn?.status === 'accepted';
+    const isViewedPeerPending =
+      viewedPeerConn?.status === 'pending_incoming' ||
+      viewedPeerConn?.status === 'pending_outgoing';
+
+    const unreadNotificationCount = notifications.filter((n) => !n.read).length;
 
     return (
       <AppShell
@@ -610,7 +921,7 @@ function AppRoutes() {
           navigate(`/${next}`);
         }}
         currentUser={currentUser}
-        unreadNotifications={0}
+        unreadNotifications={unreadNotificationCount}
         rightPanel={
           currentRouteName === 'dashboard' ? (
             <DashboardRightPanel
@@ -620,12 +931,31 @@ function AppRoutes() {
           ) : undefined
         }
       >
+        {actionBanner && (
+          <div
+            className={`mb-4 rounded-xl border px-4 py-2.5 text-sm flex items-center justify-between gap-3 ${
+              actionBanner.kind === 'error'
+                ? 'border-[#D96B6B]/40 bg-[#D96B6B]/10 text-[#F5B4B4]'
+                : 'border-[#40B884]/40 bg-[#40B884]/10 text-[#9FE6C7]'
+            }`}
+          >
+            <span>{actionBanner.text}</span>
+            <button
+              type="button"
+              onClick={() => setActionBanner(null)}
+              className="text-xs opacity-75 hover:opacity-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {currentRouteName === 'dashboard' && (
           <DashboardPage
             currentUser={currentUser}
             liveOnlineCount={liveOnlineCount}
             suggestedPeers={[]}
-            recentConnections={[]}
+            recentConnections={connections.filter((c) => c.status === 'accepted')}
             onStartRandomConnect={() => openLobbyWith('Anyone')}
             onExploreInterests={(topic) => openLobbyWith('Anyone', topic)}
             onFindProfessionals={() => openLobbyWith('Professionals')}
@@ -637,6 +967,8 @@ function AppRoutes() {
           <ConnectLobbyPage
             defaultAudience={lobbyAudience}
             defaultTopic={lobbyTopic}
+            defaultLanguage={accountSettings.preferredLanguage}
+            defaultInterests={currentUser.interests}
             liveOnlineCount={liveOnlineCount}
             onEnterChat={handleEnterMatchedChat}
           />
@@ -650,8 +982,8 @@ function AppRoutes() {
               conversationId={activeConversationId}
               currentUserId={currentUser.id}
               initialMessages={activeMessages}
-              isConnected={false}
-              isConnectionPending={false}
+              isConnected={isChatPeerConnected}
+              isConnectionPending={isChatPeerPending}
               isTyping={Boolean(typingByConversation[activeConversationId])}
               conversationEnded={Boolean(endedConversations[activeConversationId])}
               onSendMessage={handleSendMessage}
@@ -663,11 +995,13 @@ function AppRoutes() {
                 )
               }
               onTypingChange={handleTypingChange}
-              onRequestConnection={() => {}}
+              onRequestConnection={() =>
+                handleRequestConnection(activeChatPeer, activeChatTopic)
+              }
               onBlockUser={handleBlockUser}
               onReportUser={handleReportUser}
               onViewPeerProfile={viewPeerProfile}
-              onSkipToLobby={() => navigate('/connect')}
+              onSkipToLobby={handleSkipToLobby}
               onEndConversation={() => {
                 const convId = activeConversationId;
                 if (convId) {
@@ -688,40 +1022,42 @@ function AppRoutes() {
 
         {currentRouteName === 'connections' && (
           <ConnectionsPage
-            connections={[]}
-            onAccept={() => {}}
-            onRejectOrRemove={() => {}}
+            connections={connections}
+            onAccept={handleAcceptConnection}
+            onRejectOrRemove={handleRejectOrRemoveConnection}
             onOpenProfile={viewPeerProfile}
-            onOpenChat={(peer) => {
-              setActiveChatPeer(peer);
-              setActiveChatTopic('Direct Connection');
-              navigate('/messages');
-            }}
+            onOpenChat={handleOpenConnectionChat}
             onExploreMatches={() => navigate('/connect')}
           />
         )}
 
         {currentRouteName === 'notifications' && (
           <NotificationsPage
-            notifications={[]}
-            onMarkAllRead={() => {}}
-            onOpenNotification={() => {}}
+            notifications={notifications}
+            onMarkAllRead={handleMarkAllNotificationsRead}
+            onOpenNotification={handleOpenNotification}
           />
         )}
 
         {currentRouteName === 'profile' && (
           <ProfilePage
-            profile={inspectedPeer ?? currentUser}
+            profile={viewedProfile}
             isOwnProfile={!inspectedPeer || inspectedPeer.id === currentUser.id}
-            isConnected={false}
-            isPending={false}
+            isConnected={isViewedPeerConnected}
+            isPending={isViewedPeerPending}
             onEditProfile={() => navigate('/settings')}
-            onConnect={() => {}}
+            onConnect={() => handleRequestConnection(viewedProfile)}
             onBlock={handleBlockUser}
             onReport={(peer, reason) => handleReportUser(peer, reason)}
-            onMessage={() => {
-              if (inspectedPeer && activeChatPeer?.id === inspectedPeer.id && activeConversationId) {
+            onMessage={async () => {
+              if (
+                inspectedPeer &&
+                activeChatPeer?.id === inspectedPeer.id &&
+                activeConversationId
+              ) {
                 navigate('/messages');
+              } else if (inspectedPeer && isViewedPeerConnected) {
+                await handleOpenConnectionChat(inspectedPeer);
               } else {
                 navigate('/connect');
               }
@@ -733,13 +1069,16 @@ function AppRoutes() {
           <SettingsPage
             profile={currentUser}
             settings={accountSettings}
-            blockedUsers={[]}
+            blockedUsers={blockedUsers}
             onSaveProfileAndSettings={async (updatedProfile, updatedSettings) => {
               const { profile, settings } = await updateProfileApi({
                 display_name: updatedProfile.displayName,
                 category: updatedProfile.category,
                 headline: updatedProfile.headline,
                 bio: updatedProfile.bio,
+                skills: updatedProfile.skills,
+                interests: updatedProfile.interests,
+                languages: updatedProfile.languages,
                 preferred_audience: updatedSettings.preferredAudience,
                 preferred_language: updatedSettings.preferredLanguage,
                 default_matching_mode: updatedSettings.defaultMatchingMode,
@@ -752,7 +1091,7 @@ function AppRoutes() {
               currentUserRef.current = profile;
               setAccountSettings(settings);
             }}
-            onUnblockUser={() => {}}
+            onUnblockUser={handleUnblockUser}
             onLogout={handleLogout}
           />
         )}

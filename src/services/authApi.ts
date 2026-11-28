@@ -368,7 +368,7 @@ function mapMeResponse(data: any): { profile: UserProfile; settings: OwnAccountS
     skills: Array.isArray(data.skills) ? data.skills : [],
     interests: Array.isArray(data.interests) ? data.interests : [],
     languages,
-    connectionCount: 0,
+    connectionCount: typeof data.connection_count === 'number' ? data.connection_count : 0,
     isVerified: data.is_verified ?? false,
     role: data.role || 'member',
   };

@@ -45,6 +45,8 @@ const INTEREST_OPTIONS: InterestTag[] = [
 
 interface ConnectLobbyPageProps {
   defaultAudience?: AudiencePreference;
+  defaultLanguage?: string;
+  defaultInterests?: InterestTag[];
   defaultTopic?: string;
   liveOnlineCount: number | null;
   onEnterChat: (peer: UserProfile, topic: string, conversationId: string) => void;
@@ -52,6 +54,8 @@ interface ConnectLobbyPageProps {
 
 export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   defaultAudience = 'Anyone',
+  defaultLanguage = 'English',
+  defaultInterests = ['Technology', 'AI and Machine Learning'],
   defaultTopic = 'Building reliable real-world AI products',
   liveOnlineCount,
   onEnterChat,
@@ -60,12 +64,13 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     useState<AudiencePreference>(defaultAudience);
   const [interestAudience, setInterestAudience] =
     useState<AudiencePreference>(defaultAudience);
-  const [selectedInterests, setSelectedInterests] = useState<InterestTag[]>([
-    'Technology',
-    'AI and Machine Learning',
-  ]);
+  const [selectedInterests, setSelectedInterests] = useState<InterestTag[]>(
+    defaultInterests.length > 0
+      ? defaultInterests
+      : ['Technology', 'AI and Machine Learning']
+  );
   const [topic, setTopic] = useState(defaultTopic);
-  const [language, setLanguage] = useState('English');
+  const [language, setLanguage] = useState(defaultLanguage || 'English');
 
   const [matchState, setMatchState] = useState<MatchLifecycleState>('idle');
   const [activeTopic, setActiveTopic] = useState('');
@@ -235,7 +240,12 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     setMatchState('queuing');
 
     try {
-      await joinMatchingQueue(mode, chosenTopic);
+      await joinMatchingQueue(mode, {
+        topic: chosenTopic,
+        audience: mode === 'random' ? randomAudience : interestAudience,
+        language,
+        ...(mode === 'interest' ? { interests: selectedInterests } : {}),
+      });
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to reach matching queue.'

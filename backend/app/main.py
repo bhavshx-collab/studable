@@ -22,9 +22,11 @@ from app.api.routes import presence as presence_router
 from app.api.routes import ws_ticket
 from app.api.routes import matching as matching_router
 from app.api.routes import messaging as messaging_router
-from app.api.routes import blocks as blocks_router
-from app.api.routes import reports as reports_router
 from app.api.routes import admin as admin_router
+from app.api.routes import blocks as blocks_router
+from app.api.routes import connections as connections_router
+from app.api.routes import notifications as notifications_router
+from app.api.routes import reports as reports_router
 from app.api.routes import user_settings as user_settings_router
 from app.api.websockets import presence_ws
 from app.api.websockets import matching_ws
@@ -136,6 +138,8 @@ app.include_router(ws_ticket.router, prefix="/api/v1")
 app.include_router(matching_router.router, prefix="/api/v1")
 app.include_router(messaging_router.router, prefix="/api/v1")
 app.include_router(blocks_router.router, prefix="/api/v1")
+app.include_router(connections_router.router, prefix="/api/v1")
+app.include_router(notifications_router.router, prefix="/api/v1")
 app.include_router(reports_router.router, prefix="/api/v1")
 app.include_router(admin_router.router, prefix="/api/v1")
 app.include_router(user_settings_router.router, prefix="/api/v1")

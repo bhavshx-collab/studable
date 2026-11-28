@@ -137,7 +137,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         <Card className="space-y-3">
           <h2 className="text-xs font-semibold text-[#9299AC]">Interests</h2>
           <p className="text-sm text-[#F5F6FA] leading-relaxed">
-            {profile.interests.join(' · ')}
+            {profile.interests.length > 0 ? profile.interests.join(' · ') : 'No interests listed yet.'}
           </p>
         </Card>
       </div>

@@ -34,12 +34,23 @@ export async function getWsTicket(): Promise<string | null> {
  */
 export async function joinMatchingQueue(
   mode: MatchingMode,
-  topic?: string
+  options?: {
+    topic?: string;
+    audience?: string;
+    language?: string;
+    interests?: string[];
+  }
 ): Promise<{ success: boolean; detail?: string }> {
   const res = await apiFetch('/api/v1/matching/join', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode, ...(topic ? { topic } : {}) }),
+    body: JSON.stringify({
+      mode,
+      ...(options?.topic ? { topic: options.topic } : {}),
+      ...(options?.audience ? { audience: options.audience } : {}),
+      ...(options?.language ? { language: options.language } : {}),
+      ...(options?.interests ? { interests: options.interests } : {}),
+    }),
   });
 
   if (!res.ok) {

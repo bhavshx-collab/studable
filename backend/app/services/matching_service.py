@@ -76,6 +76,8 @@ def _completed_key(user_id: str) -> str:
 
 def format_peer_summary(user: User) -> dict[str, Any]:
     """Extract public profile attributes safe for match proposals."""
+    accepted_sent = sum(1 for c in (user.sent_connections or []) if c.status == "accepted")
+    accepted_recv = sum(1 for c in (user.received_connections or []) if c.status == "accepted")
     return {
         "id": user.id,
         "displayName": user.display_name,
@@ -86,7 +88,7 @@ def format_peer_summary(user: User) -> dict[str, Any]:
         "skills": [s.skill for s in user.skills] if user.skills else [],
         "interests": [i.interest for i in user.interests] if user.interests else [],
         "languages": [l.language for l in user.languages] if user.languages else [],
-        "connectionCount": len(user.sent_connections or []) + len(user.received_connections or []),
+        "connectionCount": accepted_sent + accepted_recv,
         "isVerified": user.is_verified,
         "role": user.role,
     }
@@ -182,10 +184,15 @@ async def join_queue(
     user_id: str,
     mode: str,
     topic: Optional[str] = None,
+    audience: Optional[str] = None,
+    language: Optional[str] = None,
+    interests: Optional[list[str]] = None,
 ) -> tuple[bool, str, dict[str, Any]]:
     """
     Join matching queue in 'random' or 'interest' mode.
 
+    Optionally updates user's matching filters (audience, language, interests)
+    so lobby selections take effect immediately in matching eligibility & scoring.
     Sets presence to MATCHING, persists MatchRequest in PostgreSQL,
     and adds user_id to the Redis sorted set.
     """
@@ -204,6 +211,18 @@ async def join_queue(
         return False, "User not found.", {}
     if user.is_suspended:
         return False, "User account is suspended.", {}
+
+    # Sync lobby preferences to user profile before queueing
+    if audience in ("Students", "Professionals", "Anyone"):
+        user.preferred_audience = audience
+    if language and language.strip():
+        user.preferred_language = language.strip()[:32]
+    if interests is not None:
+        cleaned = list(dict.fromkeys(i.strip()[:64] for i in interests if i.strip()))[:15]
+        user.interests.clear()
+        db.flush()
+        for tag in cleaned:
+            user.interests.append(UserInterest(user_id=user.id, interest=tag))
 
     # Check if already reserved or in match
     reserved = await redis.get(_reserved_key(user_id))

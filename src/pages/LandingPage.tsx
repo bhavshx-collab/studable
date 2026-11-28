@@ -10,7 +10,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { HERO_ILLUSTRATION_URL } from '../data/prototypeMocks';
+import { HERO_ILLUSTRATION_URL } from '../constants/appContent';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 

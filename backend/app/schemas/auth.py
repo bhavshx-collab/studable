@@ -150,6 +150,7 @@ class UserMeResponse(BaseModel):
     interests: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
+    connection_count: int = 0
 
     @field_validator("interests", mode="before")
     @classmethod

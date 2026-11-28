@@ -14,13 +14,13 @@ Endpoints:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.dependencies import get_db, require_admin
 from app.core.redis import get_redis
@@ -42,6 +42,7 @@ class ReportAdminOut(BaseModel):
     id: str
     reporter_id: Optional[str]
     reported_user_id: Optional[str]
+    reported_user_name: Optional[str] = None
     reason: str
     details: Optional[str]
     status: str
@@ -75,16 +76,17 @@ def list_reports(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> List[ReportAdminOut]:
-    q = select(Report)
+    q = select(Report).options(joinedload(Report.reported_user))
     if report_status:
         q = q.where(Report.status == report_status)
     q = q.order_by(Report.created_at.desc()).offset((page - 1) * limit).limit(limit)
-    rows = db.execute(q).scalars().all()
+    rows = db.execute(q).unique().scalars().all()
     return [
         ReportAdminOut(
             id=r.id,
             reporter_id=r.reporter_id,
             reported_user_id=r.reported_user_id,
+            reported_user_name=r.reported_user.display_name if r.reported_user else None,
             reason=r.reason,
             details=r.details,
             status=r.status,
@@ -143,7 +145,13 @@ def list_users(
     query = select(User).where(User.deleted_at.is_(None))
     if q:
         like = f"%{q}%"
-        query = query.where(or_(User.username.ilike(like), User.email.ilike(like)))
+        query = query.where(
+            or_(
+                User.username.ilike(like),
+                User.email.ilike(like),
+                User.display_name.ilike(like),
+            )
+        )
     query = query.order_by(User.created_at.desc()).offset((page - 1) * limit).limit(limit)
     users = db.execute(query).scalars().all()
     return [
@@ -201,6 +209,13 @@ def platform_metrics(
     db: Session = Depends(get_db),
 ) -> dict:
     total_users = db.execute(select(func.count()).select_from(User).where(User.deleted_at.is_(None))).scalar_one()
+    cutoff_24h = datetime.now(timezone.utc) - timedelta(hours=24)
+    active_users_24h = db.execute(
+        select(func.count()).select_from(User).where(
+            User.deleted_at.is_(None),
+            User.updated_at >= cutoff_24h,
+        )
+    ).scalar_one()
     suspended_users = db.execute(select(func.count()).select_from(User).where(User.is_suspended.is_(True))).scalar_one()
     total_conversations = db.execute(select(func.count()).select_from(Conversation)).scalar_one()
     pending_reports = db.execute(select(func.count()).select_from(Report).where(Report.status == "pending")).scalar_one()
@@ -208,6 +223,7 @@ def platform_metrics(
 
     return {
         "total_users": total_users,
+        "active_users_24h": active_users_24h,
         "suspended_users": suspended_users,
         "total_conversations": total_conversations,
         "pending_reports": pending_reports,

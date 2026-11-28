@@ -11,7 +11,7 @@ import { ConnectionRecord, UserProfile } from '../types/domain';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Avatar } from '../components/ui/Avatar';
-import { POPULAR_TOPICS } from '../data/prototypeMocks';
+import { POPULAR_TOPICS } from '../constants/appContent';
 
 interface DashboardPageProps {
   currentUser: UserProfile;

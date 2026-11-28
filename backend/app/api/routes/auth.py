@@ -22,11 +22,12 @@ from app.core.redis import get_redis
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import Response as FastAPIResponse
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
+from app.models.connection import Connection
 from app.models.user import User
 from app.core.security import (
     clear_refresh_cookie,
@@ -168,9 +169,24 @@ def logout(
     response_model=UserMeResponse,
     summary="Get current authenticated user profile",
 )
-def me(user=Depends(get_current_user)) -> UserMeResponse:
+def me(
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserMeResponse:
     """Return the full profile of the currently authenticated user."""
-    return UserMeResponse.model_validate(user)
+    resp = UserMeResponse.model_validate(user)
+    resp.connection_count = db.execute(
+        select(func.count()).select_from(Connection).where(
+            and_(
+                Connection.status == "accepted",
+                or_(
+                    Connection.requester_id == user.id,
+                    Connection.recipient_id == user.id,
+                ),
+            )
+        )
+    ).scalar_one() or 0
+    return resp
 
 
 # ── POST /change-password ─────────────────────────────────────────────────────

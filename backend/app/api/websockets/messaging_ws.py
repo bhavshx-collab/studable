@@ -186,9 +186,12 @@ async def messaging_websocket(
                     evt = json.loads(data)
                 except Exception:
                     continue
-                # Forward messaging & session events
+                # Forward messaging, connection, notification & session events
                 evt_type = evt.get("type", "")
-                if evt_type.startswith(("message.", "typing.", "conversation.")) or evt_type == "auth.session_revoked":
+                if (
+                    evt_type.startswith(("message.", "typing.", "conversation.", "connection.", "notification."))
+                    or evt_type == "auth.session_revoked"
+                ):
                     try:
                         await websocket.send_text(json.dumps(evt))
                     except Exception:

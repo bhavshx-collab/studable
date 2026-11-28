@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { LogOut, ShieldAlert, Trash2 } from 'lucide-react';
-import {
+import type {
   AccountCategory,
+  InterestTag,
   OwnAccountSettings,
   UserProfile,
 } from '../types/domain';
@@ -10,6 +11,20 @@ import { Card } from '../components/ui/Card';
 import { Modal } from '../components/ui/Modal';
 import { changePasswordApi } from '../services/authApi';
 import { deleteAccountApi } from '../services/messagingService';
+
+const INTEREST_OPTIONS: InterestTag[] = [
+  'Technology',
+  'AI and Machine Learning',
+  'Programming',
+  'Startups',
+  'Business',
+  'Career Development',
+  'Design',
+  'Education',
+  'Personal Growth',
+  'Entrepreneurship',
+  'Other',
+];
 
 interface SettingsPageProps {
   profile: UserProfile;
@@ -35,6 +50,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [category, setCategory] = useState<AccountCategory>(profile.category);
   const [headline, setHeadline] = useState(profile.headline);
   const [bio, setBio] = useState(profile.bio);
+  const [skillsText, setSkillsText] = useState(profile.skills.join(', '));
+  const [interests, setInterests] = useState<InterestTag[]>(profile.interests);
   const [settings, setSettings] = useState(initialSettings);
 
   useEffect(() => {
@@ -42,6 +59,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setCategory(profile.category);
     setHeadline(profile.headline);
     setBio(profile.bio);
+    setSkillsText(profile.skills.join(', '));
+    setInterests(profile.interests);
   }, [profile]);
 
   useEffect(() => {
@@ -55,9 +74,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
+  const toggleInterest = (tag: InterestTag) => {
+    setInterests((prev) =>
+      prev.includes(tag) ? prev.filter((i) => i !== tag) : [...prev, tag]
+    );
+  };
+
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaveError(null);
+    const parsedSkills = skillsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     try {
       await onSaveProfileAndSettings(
         {
@@ -66,6 +95,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           category,
           headline: headline.trim() || profile.headline,
           bio: bio.trim() || profile.bio,
+          skills: parsedSkills,
+          interests,
         },
         settings
       );
@@ -190,11 +221,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <input
               id="set-email"
               value={settings.email}
-              onChange={(e) =>
-                setSettings({ ...settings, email: e.target.value })
-              }
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0B0D14] border border-white/10 text-sm text-[#F5F6FA]"
+              readOnly
+              disabled
+              title="Account email cannot be edited here"
+              className="w-full h-11 px-3.5 rounded-xl bg-[#0B0D14]/60 border border-white/10 text-sm text-[#9299AC] cursor-not-allowed"
             />
+          </div>
+        </div>
+        <div>
+          <label
+            htmlFor="set-skills"
+            className="block text-xs text-[#9299AC] mb-1.5"
+          >
+            Skills (comma-separated)
+          </label>
+          <input
+            id="set-skills"
+            value={skillsText}
+            onChange={(e) => setSkillsText(e.target.value)}
+            placeholder="e.g., TypeScript, FastAPI, System Design"
+            className="w-full h-11 px-3.5 rounded-xl bg-[#0B0D14] border border-white/10 text-sm text-[#F5F6FA]"
+          />
+        </div>
+        <div>
+          <span className="block text-xs text-[#9299AC] mb-2">Interests</span>
+          <div className="flex flex-wrap gap-2">
+            {INTEREST_OPTIONS.map((tag) => {
+              const active = interests.includes(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => toggleInterest(tag)}
+                  className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                    active
+                      ? 'bg-[#7667F7]/20 border-[#7667F7] text-[#F5F6FA]'
+                      : 'bg-[#111522] border-white/[0.07] text-[#9299AC] hover:text-[#F5F6FA]'
+                  }`}
+                >
+                  {tag}
+                </button>
+              );
+            })}
           </div>
         </div>
         <div>
