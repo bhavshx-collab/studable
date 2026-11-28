@@ -25,12 +25,15 @@ from app.api.routes import messaging as messaging_router
 from app.api.routes import admin as admin_router
 from app.api.routes import blocks as blocks_router
 from app.api.routes import connections as connections_router
+from app.api.routes import discover as discover_router
 from app.api.routes import notifications as notifications_router
 from app.api.routes import reports as reports_router
 from app.api.routes import user_settings as user_settings_router
+from app.api.routes import webrtc as webrtc_router
 from app.api.websockets import presence_ws
 from app.api.websockets import matching_ws
 from app.api.websockets import messaging_ws
+from app.api.websockets import signaling_ws
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from app.core.limiter import limiter
@@ -139,15 +142,18 @@ app.include_router(matching_router.router, prefix="/api/v1")
 app.include_router(messaging_router.router, prefix="/api/v1")
 app.include_router(blocks_router.router, prefix="/api/v1")
 app.include_router(connections_router.router, prefix="/api/v1")
+app.include_router(discover_router.router, prefix="/api/v1")
 app.include_router(notifications_router.router, prefix="/api/v1")
 app.include_router(reports_router.router, prefix="/api/v1")
 app.include_router(admin_router.router, prefix="/api/v1")
 app.include_router(user_settings_router.router, prefix="/api/v1")
+app.include_router(webrtc_router.router, prefix="/api/v1")
 
 # â”€â”€ WebSockets â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 app.include_router(presence_ws.router, prefix="/api/v1")
 app.include_router(matching_ws.router, prefix="/api/v1")
 app.include_router(messaging_ws.router, prefix="/api/v1")
+app.include_router(signaling_ws.router, prefix="/api/v1")
 
 
 # â”€â”€ Root â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -158,4 +164,8 @@ def root() -> dict:
         "version": settings.APP_VERSION,
         "docs": "/docs",
     }
+
+
+
+
 

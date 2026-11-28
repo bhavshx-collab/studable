@@ -63,6 +63,8 @@ class User(Base):
 
     # ── Account state ─────────────────────────────────────────────────────────
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_adult_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_minor: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_suspended: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # member | admin
     role: Mapped[str] = mapped_column(String(16), default="member", nullable=False)

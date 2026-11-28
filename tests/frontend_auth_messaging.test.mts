@@ -19,6 +19,9 @@ const apiConfig = await import('../src/services/apiConfig.ts');
 const authApi = await import('../src/services/authApi.ts');
 const messagingSvc = await import('../src/services/messagingService.ts');
 const connectionSvc = await import('../src/services/connectionService.ts');
+const discoverSvc = await import('../src/services/discoverService.ts');
+const webrtcApi = await import('../src/services/webrtcApi.ts');
+const matchingSvc = await import('../src/services/matchingService.ts');
 
 function makeFakeJwt(expOffsetSeconds: number, sub = 'user-123'): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
@@ -297,6 +300,175 @@ test('connectionService endpoints include Authorization header and credentials i
       assert.equal(c.auth, `Bearer ${token}`);
       assert.equal(c.creds, 'include');
     }
+  } finally {
+    globalThis.fetch = originalFetch;
+    authApi.setAccessToken(null);
+  }
+});
+
+test('discoverUsersApi serializes filters, maps pagination metadata, and throws on error', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedAuth: string | null = null;
+  let capturedCreds: RequestCredentials | undefined;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = String(input);
+    const headers = new Headers(init?.headers);
+    capturedAuth = headers.get('Authorization');
+    capturedCreds = init?.credentials;
+
+    if (capturedUrl.includes('q=fail')) {
+      return new Response(JSON.stringify({ detail: 'Discover unavailable' }), { status: 503 });
+    }
+
+    return new Response(
+      JSON.stringify({
+        items: [
+          {
+            id: 'peer-42',
+            displayName: 'Marcus Chen',
+            category: 'Working Professional',
+            headline: 'Backend Engineer',
+            bio: 'Distributed systems',
+            skills: ['Rust', 'PostgreSQL'],
+            interests: ['Technology', 'Startups'],
+            languages: ['English'],
+            connectionCount: 3,
+            presenceStatus: 'AVAILABLE',
+            connectionStatus: 'none',
+          },
+        ],
+        total: 15,
+        page: 2,
+        limit: 12,
+        total_pages: 2,
+        has_next: false,
+        has_prev: true,
+      }),
+      { status: 200 }
+    );
+  }) as typeof fetch;
+
+  try {
+    const token = makeFakeJwt(900, 'user-self');
+    authApi.setAccessToken(token);
+
+    const result = await discoverSvc.discoverUsersApi({
+      q: 'Rust',
+      audience: 'professionals',
+      interests: ['Technology', 'Startups'],
+      availability: 'available',
+      page: 2,
+      limit: 12,
+    });
+
+    assert.equal(capturedAuth, `Bearer ${token}`);
+    assert.equal(capturedCreds, 'include');
+    const parsed = new URL(capturedUrl);
+    assert.equal(parsed.pathname, '/api/v1/discover/users');
+    assert.equal(parsed.searchParams.get('q'), 'Rust');
+    assert.equal(parsed.searchParams.get('audience'), 'professionals');
+    assert.equal(parsed.searchParams.get('interests'), 'Technology,Startups');
+    assert.equal(parsed.searchParams.get('availability'), 'available');
+    assert.equal(parsed.searchParams.get('page'), '2');
+    assert.equal(parsed.searchParams.get('limit'), '12');
+
+    assert.equal(result.total, 15);
+    assert.equal(result.totalPages, 2);
+    assert.equal(result.hasNext, false);
+    assert.equal(result.hasPrev, true);
+    assert.equal(result.items[0].displayName, 'Marcus Chen');
+
+    await assert.rejects(
+      () => discoverSvc.discoverUsersApi({ q: 'fail' }),
+      /Discover unavailable/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    authApi.setAccessToken(null);
+  }
+});
+
+test('webrtcApi & matchingService serialize video_call mode, confirm_adult, and ICE credentials', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedJoinBody: Record<string, unknown> | null = null;
+  let capturedIceAuth: string | null = null;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+
+    if (url.endsWith('/api/v1/webrtc/config')) {
+      return new Response(
+        JSON.stringify({
+          video_calling_enabled: true,
+          has_turn: true,
+          turn_force_relay: false,
+          stun_urls: ['stun:stun.l.google.com:19302'],
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url.endsWith('/api/v1/webrtc/ice-servers')) {
+      capturedIceAuth = headers.get('Authorization');
+      return new Response(
+        JSON.stringify({
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: ['turn:turn.studable.test:3478'], username: '123:u1', credential: 'abc' },
+          ],
+          iceCandidatePoolSize: 10,
+          iceTransportPolicy: 'relay',
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url.endsWith('/api/v1/matching/join')) {
+      capturedJoinBody = JSON.parse(String(init?.body || '{}'));
+      return new Response(
+        JSON.stringify({
+          success: true,
+          status: 'QUEUED',
+          message: 'Queued',
+          data: { status: 'QUEUED', mode: 'random', conversation_mode: 'video_call' },
+        }),
+        { status: 200 }
+      );
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const token = makeFakeJwt(900, 'webrtc-user');
+    authApi.setAccessToken(token);
+
+    const cfg = await webrtcApi.getWebRTCConfig();
+    assert.equal(cfg.video_calling_enabled, true);
+    assert.equal(cfg.has_turn, true);
+
+    const ice = await webrtcApi.getIceServers(true);
+    assert.equal(capturedIceAuth, `Bearer ${token}`);
+    assert.equal(ice.iceTransportPolicy, 'relay');
+    assert.equal(ice.iceServers.length, 2);
+
+    const res = await matchingSvc.joinMatchingQueue('random', {
+      audience: 'Anyone',
+      language: 'English',
+      conversationMode: 'video_call',
+      confirmAdult: true,
+    });
+    assert.equal(res.success, true);
+    assert.deepEqual(capturedJoinBody, {
+      mode: 'random',
+      audience: 'Anyone',
+      language: 'English',
+      conversation_mode: 'video_call',
+      confirm_adult: true,
+    });
   } finally {
     globalThis.fetch = originalFetch;
     authApi.setAccessToken(null);

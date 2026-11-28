@@ -71,6 +71,18 @@ def _completed_key(user_id: str) -> str:
     return f"matching:completed:{user_id}"
 
 
+def _decode_redis_hash(raw: dict[Any, Any] | None) -> dict[str, str]:
+    """Normalize a Redis hash mapping regardless of client decode_responses setting."""
+    if not raw:
+        return {}
+    return {
+        (k.decode("utf-8") if isinstance(k, bytes) else str(k)): (
+            v.decode("utf-8") if isinstance(v, bytes) else str(v)
+        )
+        for k, v in raw.items()
+    }
+
+
 # ── Profile & Scoring Helpers ─────────────────────────────────────────────────
 
 
@@ -147,6 +159,10 @@ def is_eligible_pair(db: Session, user1: User, user2: User, mode: str) -> bool:
     if user1.deleted_at or user2.deleted_at:
         return False
 
+    # Prevent adult-minor matching in every conversation and matching mode
+    if bool(user1.is_minor) != bool(user2.is_minor):
+        return False
+
     if mode == "random":
         if not user1.allow_random_discovery or not user2.allow_random_discovery:
             return False
@@ -187,6 +203,8 @@ async def join_queue(
     audience: Optional[str] = None,
     language: Optional[str] = None,
     interests: Optional[list[str]] = None,
+    conversation_mode: Optional[str] = None,
+    confirm_adult: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
     """
     Join matching queue in 'random' or 'interest' mode.
@@ -198,6 +216,15 @@ async def join_queue(
     """
     if mode not in ("random", "interest"):
         return False, f"Invalid matching mode '{mode}'. Use 'random' or 'interest'.", {}
+
+    # Normalize conversation_mode — default to text_chat
+    conv_mode = (
+        conversation_mode
+        if conversation_mode in ("text_chat", "audio_call", "video_call")
+        else "text_chat"
+    )
+    if conv_mode in ("audio_call", "video_call") and not settings.VIDEO_CALLING_ENABLED:
+        return False, "Audio and video calling is currently disabled.", {}
 
     user = db.execute(
         select(User).options(
@@ -211,6 +238,15 @@ async def join_queue(
         return False, "User not found.", {}
     if user.is_suspended:
         return False, "User account is suspended.", {}
+
+    if conv_mode in ("audio_call", "video_call"):
+        if user.is_minor:
+            return False, "Audio and video matching is restricted to verified adults (18+).", {}
+        if not user.is_adult_verified:
+            if confirm_adult:
+                user.is_adult_verified = True
+            else:
+                return False, "Adult (18+) verification and safety consent are required for audio and video calls.", {}
 
     # Sync lobby preferences to user profile before queueing
     if audience in ("Students", "Professionals", "Anyone"):
@@ -229,7 +265,7 @@ async def join_queue(
     if reserved:
         return False, "User is currently in an active match proposal.", {}
 
-    current_req = await redis.hgetall(_user_req_key(user_id))
+    current_req = _decode_redis_hash(await redis.hgetall(_user_req_key(user_id)))
     if current_req and current_req.get("status") == "QUEUED":
         return False, "User is already queued for matching.", {}
 
@@ -252,6 +288,7 @@ async def join_queue(
             "joined_at": str(now_ts),
             "match_id": "",
             "topic": (topic or "").strip()[:255],
+            "conversation_mode": conv_mode,
         },
     )
     await redis.expire(_user_req_key(user_id), QUEUE_TTL_SECONDS)
@@ -272,6 +309,7 @@ async def join_queue(
         {
             "type": "matching.queued",
             "mode": mode,
+            "conversation_mode": conv_mode,
             "joined_at": now_ts,
         },
     )
@@ -279,6 +317,7 @@ async def join_queue(
     return True, "", {
         "status": "QUEUED",
         "mode": mode,
+        "conversation_mode": conv_mode,
         "joined_at": now_ts,
     }
 
@@ -374,6 +413,7 @@ async def get_match_status(
                 "status": match_dict.get("status", "MATCH_FOUND"),
                 "match_id": match_id,
                 "mode": match_dict.get("mode"),
+                "conversation_mode": match_dict.get("conversation_mode") or "text_chat",
                 "topic": match_dict.get("topic") or None,
                 "score": float(match_dict.get("score", 0)),
                 "expires_at": match_dict.get("expires_at"),
@@ -402,15 +442,11 @@ async def get_match_status(
     # Check queue state
     raw_req = await redis.hgetall(_user_req_key(user_id))
     if raw_req:
-        req_dict = {
-            k.decode("utf-8") if isinstance(k, bytes) else k: (
-                v.decode("utf-8") if isinstance(v, bytes) else v
-            )
-            for k, v in raw_req.items()
-        }
+        req_dict = _decode_redis_hash(raw_req)
         return {
             "status": req_dict.get("status", "QUEUED"),
             "mode": req_dict.get("mode"),
+            "conversation_mode": req_dict.get("conversation_mode") or "text_chat",
             "joined_at": float(req_dict.get("joined_at", 0)),
         }
 
@@ -441,16 +477,13 @@ async def propose_match(
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=MATCH_TIMEOUT_SECONDS)
     expires_at_iso = expires_at.isoformat()
 
-    # Resolve topic from either user's queue request
-    req1 = await redis.hgetall(_user_req_key(user1.id))
-    req2 = await redis.hgetall(_user_req_key(user2.id))
-    t1 = (req1 or {}).get("topic") or ""
-    t2 = (req2 or {}).get("topic") or ""
-    if isinstance(t1, bytes):
-        t1 = t1.decode("utf-8")
-    if isinstance(t2, bytes):
-        t2 = t2.decode("utf-8")
-    chosen_topic = (t1 or t2).strip() or None
+    # Resolve topic & conversation_mode from either user's queue request
+    req1 = _decode_redis_hash(await redis.hgetall(_user_req_key(user1.id)))
+    req2 = _decode_redis_hash(await redis.hgetall(_user_req_key(user2.id)))
+    chosen_topic = (req1.get("topic") or req2.get("topic") or "").strip() or None
+    cm1 = req1.get("conversation_mode") or "text_chat"
+    cm2 = req2.get("conversation_mode") or "text_chat"
+    conversation_mode = cm1 if cm1 == cm2 else "text_chat"
 
     # Reserve both users
     await redis.set(_reserved_key(user1.id), match_id, ex=RESERVATION_TTL_SECONDS)
@@ -470,6 +503,7 @@ async def propose_match(
             "score": str(score if score is not None else 0.0),
             "expires_at": expires_at_iso,
             "topic": chosen_topic or "",
+            "conversation_mode": conversation_mode,
         },
     )
     await redis.expire(_match_key(match_id), RESERVATION_TTL_SECONDS)
@@ -498,6 +532,7 @@ async def propose_match(
             "topic": chosen_topic,
             "score": score,
             "expires_at": expires_at_iso,
+            "conversation_mode": conversation_mode,
             "peer": format_peer_summary(user2),
         },
     )
@@ -513,6 +548,7 @@ async def propose_match(
             "topic": chosen_topic,
             "score": score,
             "expires_at": expires_at_iso,
+            "conversation_mode": conversation_mode,
             "peer": format_peer_summary(user1),
         },
     )
@@ -531,6 +567,7 @@ async def accept_match(
     raw_match = await redis.hgetall(_match_key(match_id))
     match_topic: Optional[str] = None
     match_mode: Optional[str] = None
+    conversation_mode: str = "text_chat"
     if not raw_match:
         # Check database
         db_match = db.execute(select(MatchRequest).where(MatchRequest.id == match_id)).scalar_one_or_none()
@@ -542,16 +579,12 @@ async def accept_match(
         u2_id = db_match.user2_id
         match_mode = db_match.mode
     else:
-        match_dict = {
-            k.decode("utf-8") if isinstance(k, bytes) else k: (
-                v.decode("utf-8") if isinstance(v, bytes) else v
-            )
-            for k, v in raw_match.items()
-        }
+        match_dict = _decode_redis_hash(raw_match)
         u1_id = match_dict.get("user1_id")
         u2_id = match_dict.get("user2_id")
         match_topic = match_dict.get("topic") or None
         match_mode = match_dict.get("mode") or None
+        conversation_mode = match_dict.get("conversation_mode") or "text_chat"
 
     if user_id not in (u1_id, u2_id):
         return False, "You are not a participant in this match.", {}
@@ -652,6 +685,7 @@ async def accept_match(
             "match_id": match_id,
             "conversation_id": conv.id,
             "topic": conv.topic,
+            "conversation_mode": conversation_mode,
             "peer": format_peer_summary(u2_user) if u2_user else None,
         }
         u2_payload = {
@@ -659,6 +693,7 @@ async def accept_match(
             "match_id": match_id,
             "conversation_id": conv.id,
             "topic": conv.topic,
+            "conversation_mode": conversation_mode,
             "peer": format_peer_summary(u1_user) if u1_user else None,
         }
 
@@ -673,6 +708,7 @@ async def accept_match(
             "status": "COMPLETED",
             "conversation_id": conv.id,
             "topic": conv.topic,
+            "conversation_mode": conversation_mode,
             "peer": peer_for_caller,
         }
 

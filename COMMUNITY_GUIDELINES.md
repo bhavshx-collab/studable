@@ -36,9 +36,18 @@ The following behaviors will result in **immediate suspension or permanent banni
 ## 4. Safety Tools
 
 We provide tools directly within the application to safeguard your experience:
-- **End Conversation:** You can disconnect from any 1-on-1 chat at any time.
-- **Block:** Blocking a user immediately prevents them from matching with you, messaging you, or viewing your profile.
-- **Report:** If someone violates these guidelines, use the **Report** button in the chat or user profile. Provide concise context to assist our moderation team.
+- **End Conversation / End Call:** You can disconnect from any 1-on-1 text chat, audio call, or video call at any time.
+- **Block:** Blocking a user immediately disconnects active calls/chats and prevents them from matching with you, messaging you, or viewing your profile.
+- **Report:** If someone violates these guidelines, use the **Report** button in the chat, call controls, or user profile. Provide concise context to assist our moderation team.
+
+---
+
+## 5. Audio & Video Calling Rules
+
+- **18+ Verified Adults Only:** Live audio and video matching is restricted to verified adult accounts. Adult–minor matching is strictly prohibited across all modes.
+- **Mutual Consent Required:** Live camera and microphone streams are never transmitted until both participants accept the match and join the call session.
+- **No Recording Without Consent:** Recording, capturing, screenshotting, or redistributing live audio or video calls without every participant's explicit consent is strictly prohibited and results in permanent suspension.
+- **Camera & Conduct Standards:** Keep video and audio appropriate for a professional and educational networking community. Nudity, sexually explicit behavior, hate symbols, or abusive conduct lead to immediate account termination.
 
 ---
 

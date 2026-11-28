@@ -370,6 +370,8 @@ function mapMeResponse(data: any): { profile: UserProfile; settings: OwnAccountS
     languages,
     connectionCount: typeof data.connection_count === 'number' ? data.connection_count : 0,
     isVerified: data.is_verified ?? false,
+    isAdultVerified: data.is_adult_verified ?? false,
+    isMinor: data.is_minor ?? false,
     role: data.role || 'member',
   };
 

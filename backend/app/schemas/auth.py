@@ -138,6 +138,8 @@ class UserMeResponse(BaseModel):
     bio: str | None
     avatar_url: str | None
     is_verified: bool
+    is_adult_verified: bool = False
+    is_minor: bool = False
     is_suspended: bool
     role: str
     show_online_status: bool

@@ -69,6 +69,9 @@ def register_user(payload: RegisterRequest, db: Session) -> tuple[User, str, str
             detail="That username is already taken.",
         )
 
+    is_minor = payload.age is not None and payload.age < 18
+    is_adult_verified = payload.age is not None and payload.age >= 18
+
     user = User(
         username=username,
         email=email,
@@ -76,6 +79,8 @@ def register_user(payload: RegisterRequest, db: Session) -> tuple[User, str, str
         display_name=payload.display_name.strip(),
         role="member",
         is_verified=False,
+        is_adult_verified=is_adult_verified,
+        is_minor=is_minor,
         is_suspended=False,
     )
     db.add(user)

@@ -84,6 +84,19 @@ class Settings(BaseSettings):
     # WebSocket Security
     WS_MAX_CONNECTIONS_PER_USER: int = 5
 
+    # ── WebRTC / Video Calling ───────────────────────────────────────────────
+    # Set VIDEO_CALLING_ENABLED=true in Railway to enable video/audio modes.
+    VIDEO_CALLING_ENABLED: bool = False
+    # STUN servers (comma-separated URLs)
+    STUN_URLS: str = "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302"
+    # TURN server config — leave empty to use STUN only (may fail cross-NAT)
+    TURN_SECRET: str = ""   # HMAC-SHA1 secret for short-lived credentials
+    TURN_HOST: str = ""     # e.g. "turn.example.com"
+    TURN_PORT: int = 3478
+    TURN_TLS_PORT: int = 5349  # for turns: (TLS) URLs
+    TURN_FORCE_RELAY: bool = False  # True forces TURN-only (iceTransportPolicy=relay)
+    RATE_LIMIT_WEBRTC: str = "20/minute"
+
 
     @field_validator("JWT_SECRET_KEY", mode="before")
     @classmethod

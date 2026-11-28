@@ -25,6 +25,8 @@ from app.models.user import User
 from app.services.matching_service import (
     QUEUE_INTEREST,
     QUEUE_RANDOM,
+    _decode_redis_hash,
+    _user_req_key,
     compute_interest_score,
     expire_match,
     is_eligible_pair,
@@ -36,6 +38,13 @@ logger = logging.getLogger(__name__)
 
 WORKER_LOCK_KEY = "matching:worker:lock"
 WORKER_LOCK_TTL = 4
+
+
+async def _get_conversation_mode(redis: Redis, user_id: str) -> str:
+    """Read normalized conversation_mode for a queued user."""
+    req = _decode_redis_hash(await redis.hgetall(_user_req_key(user_id)))
+    mode = req.get("conversation_mode") or "text_chat"
+    return mode if mode in ("text_chat", "audio_call", "video_call") else "text_chat"
 
 
 async def run_matching_cycle(redis: Redis, db: Session) -> int:
@@ -95,6 +104,8 @@ async def run_matching_cycle(redis: Redis, db: Session) -> int:
                         continue
 
                     if is_eligible_pair(db, u1, u2, mode="random"):
+                        if await _get_conversation_mode(redis, u1_id) != await _get_conversation_mode(redis, u2_id):
+                            continue  # Incompatible conversation modes
                         # Atomically remove both from queue
                         await redis.zrem(QUEUE_RANDOM, u1_id, u2_id)
                         await propose_match(redis, db, u1, u2, mode="random")
@@ -167,6 +178,8 @@ async def run_matching_cycle(redis: Redis, db: Session) -> int:
                     await redis.zrem(QUEUE_INTEREST, u2.id)
                     continue
 
+                if await _get_conversation_mode(redis, u1.id) != await _get_conversation_mode(redis, u2.id):
+                    continue  # Incompatible conversation modes
                 # Form match
                 await redis.zrem(QUEUE_INTEREST, u1.id, u2.id)
                 await propose_match(redis, db, u1, u2, mode="interest", score=score)
@@ -218,3 +231,4 @@ async def matching_worker_loop(redis: Redis, interval: float = 2.0) -> None:
             logger.warning("Matching worker loop exception: %s", exc)
 
         await asyncio.sleep(interval)
+

@@ -45,6 +45,18 @@ class JoinQueueRequest(BaseModel):
     audience: Optional[str] = Field(None, pattern="^(Students|Professionals|Anyone)$")
     language: Optional[str] = Field(None, max_length=32)
     interests: Optional[List[str]] = None
+    conversation_mode: Optional[str] = Field(
+        None,
+        description=(
+            "Conversation mode: 'text_chat' (default), 'audio_call', or 'video_call'. "
+            "Matched users must share the same conversation_mode."
+        ),
+        pattern="^(text_chat|audio_call|video_call)$",
+    )
+    confirm_adult: bool = Field(
+        False,
+        description="Explicit 18+ safety confirmation required for first audio/video call.",
+    )
 
 
 class MatchActionResponse(BaseModel):
@@ -71,6 +83,8 @@ async def join_matching_queue(
         audience=body.audience,
         language=body.language,
         interests=body.interests,
+        conversation_mode=body.conversation_mode,
+        confirm_adult=body.confirm_adult,
     )
     if not ok:
         raise HTTPException(

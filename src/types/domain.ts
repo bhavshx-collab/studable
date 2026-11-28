@@ -14,6 +14,7 @@ export type InterestTag =
   | 'Other';
 
 export type MatchingMode = 'random' | 'interest';
+export type ConversationMode = 'text_chat' | 'audio_call' | 'video_call';
 export type AudiencePreference = 'Students' | 'Professionals' | 'Anyone';
 
 export type PresenceStatus =
@@ -36,6 +37,8 @@ export interface UserProfile {
   languages: string[];
   connectionCount: number;
   isVerified?: boolean;
+  isAdultVerified?: boolean;
+  isMinor?: boolean;
   isSuspended?: boolean;
   role?: 'member' | 'admin';
   presenceStatus?: PresenceStatus;
@@ -77,6 +80,7 @@ export interface MatchProposal {
   peer: UserProfile;
   topic: string;
   mode: MatchingMode;
+  conversationMode?: ConversationMode;
   expiresAtIso: string;
   selfAccepted: boolean;
   peerAccepted: boolean;
@@ -121,6 +125,27 @@ export interface ModerationReport {
   details: string;
   status: 'pending' | 'resolved_warned' | 'resolved_suspended' | 'dismissed';
   createdAt: string;
+}
+
+export type DiscoverConnectionState =
+  | 'none'
+  | 'accepted'
+  | 'pending_incoming'
+  | 'pending_outgoing';
+
+export interface DiscoverUserProfile extends UserProfile {
+  connectionId?: string;
+  connectionStatus?: DiscoverConnectionState;
+}
+
+export interface DiscoverUsersResult {
+  items: DiscoverUserProfile[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrev: boolean;
 }
 
 export interface PlatformMetrics {

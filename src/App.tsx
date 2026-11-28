@@ -17,13 +17,20 @@ import {
   AudiencePreference,
   ChatMessage,
   ConnectionRecord,
+  ConversationMode,
   OwnAccountSettings,
   UserProfile,
 } from './types/domain';
 import { LandingPage } from './pages/LandingPage';
 import { AuthOnboardingPage } from './pages/AuthOnboardingPage';
 import { DashboardPage, DashboardRightPanel } from './pages/DashboardPage';
-import { ConnectLobbyPage } from './pages/ConnectLobbyPage';
+import { DiscoverPage } from './pages/DiscoverPage';
+import {
+  AutoSearchRequest,
+  ConnectLobbyPage,
+  LobbyMatchPrefs,
+} from './pages/ConnectLobbyPage';
+import { ActiveCallInfo, VideoCallPage } from './pages/VideoCallPage';
 import { ChatPage } from './pages/ChatPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { ConnectionsPage } from './pages/ConnectionsPage';
@@ -44,6 +51,8 @@ import {
 } from './services/authApi';
 import { getLiveOnlineCount, presenceWs } from './services/presenceService';
 import { matchingWs } from './services/matchingService';
+import { signalingService } from './services/signalingService';
+import { getWebRTCConfig, WebRTCConfig } from './services/webrtcApi';
 import {
   blockUserApi,
   endConversationApi,
@@ -189,6 +198,10 @@ function AppRoutes() {
   >({});
   const [endedConversations, setEndedConversations] = useState<Record<string, boolean>>({});
   const [liveOnlineCount, setLiveOnlineCount] = useState<number | null>(null);
+  const [webrtcConfig, setWebrtcConfig] = useState<WebRTCConfig | null>(null);
+  const [activeCall, setActiveCall] = useState<ActiveCallInfo | null>(null);
+  const [lastMatchPrefs, setLastMatchPrefs] = useState<LobbyMatchPrefs | null>(null);
+  const [autoSearchRequest, setAutoSearchRequest] = useState<AutoSearchRequest | null>(null);
 
   // ── Navigation, Connections & Notification State ───────────────────────────
   const [lobbyAudience, setLobbyAudience] = useState<AudiencePreference>('Anyone');
@@ -210,6 +223,8 @@ function AppRoutes() {
   activeConversationIdRef.current = activeConversationId;
   const pathnameRef = useRef<string>(pathname);
   pathnameRef.current = pathname;
+  const webrtcConfigRef = useRef<WebRTCConfig | null>(null);
+  webrtcConfigRef.current = webrtcConfig;
 
   useEffect(() => {
     if (!actionBanner) return;
@@ -223,12 +238,16 @@ function AppRoutes() {
     presenceWs.connect();
     matchingWs.connect();
     messagingWs.connect();
+    if (webrtcConfigRef.current?.video_calling_enabled) {
+      void signalingService.connect();
+    }
   }, []);
 
   const disconnectRealTimeServices = useCallback(() => {
     presenceWs.disconnect();
     matchingWs.disconnect();
     messagingWs.disconnect();
+    signalingService.disconnect();
   }, []);
 
   const syncConversationMessages = useCallback(async (conversationId: string) => {
@@ -305,6 +324,8 @@ function AppRoutes() {
     setActiveConversationId(null);
     activeConversationIdRef.current = null;
     setActiveChatPeer(null);
+    setActiveCall(null);
+    setAutoSearchRequest(null);
     setLiveOnlineCount(null);
     setConnections([]);
     setNotifications([]);
@@ -352,6 +373,17 @@ function AppRoutes() {
     let mounted = true;
 
     restoreSession();
+
+    getWebRTCConfig()
+      .then((cfg) => {
+        if (!mounted) return;
+        setWebrtcConfig(cfg);
+        webrtcConfigRef.current = cfg;
+        if (cfg.video_calling_enabled && getAccessToken()) {
+          void signalingService.connect();
+        }
+      })
+      .catch(() => {});
 
     const unsubSessionExpired = onSessionExpired(() => {
       if (mounted) {
@@ -560,12 +592,37 @@ function AppRoutes() {
   };
 
   const handleEnterMatchedChat = useCallback(
-    async (peer: UserProfile, topic: string, conversationId: string) => {
+    async (
+      peer: UserProfile,
+      topic: string,
+      conversationId: string,
+      conversationMode: ConversationMode = 'text_chat',
+      prefs?: LobbyMatchPrefs
+    ) => {
       setActiveConversationId(conversationId);
       activeConversationIdRef.current = conversationId;
       setActiveChatPeer(peer);
       setActiveChatTopic(topic);
       setEndedConversations((prev) => ({ ...prev, [conversationId]: false }));
+      setAutoSearchRequest(null);
+      if (prefs) {
+        setLastMatchPrefs(prefs);
+      }
+
+      if (conversationMode === 'audio_call' || conversationMode === 'video_call') {
+        void signalingService.connect();
+        setActiveCall({
+          conversationId,
+          peer,
+          topic,
+          mode: conversationMode,
+          relayOnly: prefs?.relayOnly ?? Boolean(webrtcConfigRef.current?.turn_force_relay),
+        });
+        await syncConversationMessages(conversationId);
+        return;
+      }
+
+      setActiveCall(null);
       navigate('/messages');
       await syncConversationMessages(conversationId);
       messagingWs.markRead(conversationId);
@@ -583,10 +640,11 @@ function AppRoutes() {
       prev.some((u) => u.id === peer.id) ? prev : [...prev, peer]
     );
     setConnections((prev) => prev.filter((c) => c.user.id !== peer.id));
-    if (activeChatPeer?.id === peer.id) {
+    if (activeChatPeer?.id === peer.id || activeCall?.peer.id === peer.id) {
       if (activeConversationId) {
         setEndedConversations((prev) => ({ ...prev, [activeConversationId]: true }));
       }
+      setActiveCall(null);
       setActiveChatPeer(null);
       setActiveConversationId(null);
       navigate('/connect');
@@ -963,14 +1021,93 @@ function AppRoutes() {
           />
         )}
 
-        {(currentRouteName === 'connect' || currentRouteName === 'discover') && (
+        {currentRouteName === 'discover' && (
+          <DiscoverPage
+            connections={connections}
+            blockedUserIds={blockedUsers.map((u) => u.id)}
+            liveOnlineCount={liveOnlineCount}
+            onViewProfile={viewPeerProfile}
+            onRequestConnection={(peer) => handleRequestConnection(peer)}
+            onAcceptConnection={handleAcceptConnection}
+            onOpenChat={handleOpenConnectionChat}
+            onOpenConnectLobby={() => navigate('/connect')}
+          />
+        )}
+
+        {currentRouteName === 'connect' && (
           <ConnectLobbyPage
             defaultAudience={lobbyAudience}
             defaultTopic={lobbyTopic}
             defaultLanguage={accountSettings.preferredLanguage}
             defaultInterests={currentUser.interests}
             liveOnlineCount={liveOnlineCount}
+            webrtcConfig={webrtcConfig}
+            isAdultVerified={currentUser.isAdultVerified}
+            isMinor={currentUser.isMinor}
+            autoSearchRequest={autoSearchRequest}
             onEnterChat={handleEnterMatchedChat}
+          />
+        )}
+
+        {activeCall && (
+          <VideoCallPage
+            callInfo={activeCall}
+            currentUserId={currentUser.id}
+            messages={messagesByConversation[activeCall.conversationId] ?? []}
+            isTyping={Boolean(typingByConversation[activeCall.conversationId])}
+            isConnected={connections.some(
+              (c) => c.user.id === activeCall.peer.id && c.status === 'accepted'
+            )}
+            isConnectionPending={connections.some(
+              (c) =>
+                c.user.id === activeCall.peer.id &&
+                (c.status === 'pending_incoming' || c.status === 'pending_outgoing')
+            )}
+            conversationEnded={Boolean(endedConversations[activeCall.conversationId])}
+            hasTurn={Boolean(webrtcConfig?.has_turn)}
+            onSendMessage={handleSendMessage}
+            onRetryMessage={(failedMsg) =>
+              handleSendMessage(
+                activeCall.peer.id,
+                failedMsg.content,
+                failedMsg.clientMessageId || failedMsg.id
+              )
+            }
+            onTypingChange={handleTypingChange}
+            onRequestConnection={(peer) => handleRequestConnection(peer, activeCall.topic)}
+            onBlockUser={handleBlockUser}
+            onReportUser={handleReportUser}
+            onEndCall={() => {
+              const convId = activeCall.conversationId;
+              setEndedConversations((prev) => ({ ...prev, [convId]: true }));
+              endConversationApi(convId).catch(() => {});
+              setAutoSearchRequest(null);
+              setActiveCall(null);
+              setActiveChatPeer(null);
+              setActiveConversationId(null);
+              activeConversationIdRef.current = null;
+              navigate('/connect');
+            }}
+            onNextPerson={() => {
+              const convId = activeCall.conversationId;
+              const fallbackPrefs: LobbyMatchPrefs = lastMatchPrefs ?? {
+                matchingMode: accountSettings.defaultMatchingMode || 'random',
+                conversationMode: activeCall.mode,
+                audience: lobbyAudience,
+                language: accountSettings.preferredLanguage || 'English',
+                interests: currentUser.interests,
+                topic: activeCall.topic,
+                relayOnly: Boolean(activeCall.relayOnly),
+              };
+              setEndedConversations((prev) => ({ ...prev, [convId]: true }));
+              endConversationApi(convId).catch(() => {});
+              setActiveCall(null);
+              setActiveChatPeer(null);
+              setActiveConversationId(null);
+              activeConversationIdRef.current = null;
+              setAutoSearchRequest({ ...fallbackPrefs, nonce: Date.now() });
+              navigate('/connect');
+            }}
           />
         )}
 

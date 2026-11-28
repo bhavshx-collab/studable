@@ -5,7 +5,7 @@
  * Connects to FastAPI backend (/api/v1/matching/* and /api/v1/ws/matching).
  */
 
-import type { MatchingMode } from '../types/domain';
+import type { ConversationMode, MatchingMode } from '../types/domain';
 import { WS_BASE_URL } from './apiConfig.ts';
 import { apiFetch, ensureValidAccessToken, getAccessToken } from './authApi.ts';
 
@@ -39,6 +39,8 @@ export async function joinMatchingQueue(
     audience?: string;
     language?: string;
     interests?: string[];
+    conversationMode?: ConversationMode;
+    confirmAdult?: boolean;
   }
 ): Promise<{ success: boolean; detail?: string }> {
   const res = await apiFetch('/api/v1/matching/join', {
@@ -50,6 +52,8 @@ export async function joinMatchingQueue(
       ...(options?.audience ? { audience: options.audience } : {}),
       ...(options?.language ? { language: options.language } : {}),
       ...(options?.interests ? { interests: options.interests } : {}),
+      ...(options?.conversationMode ? { conversation_mode: options.conversationMode } : {}),
+      ...(options?.confirmAdult !== undefined ? { confirm_adult: options.confirmAdult } : {}),
     }),
   });
 

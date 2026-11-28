@@ -3,23 +3,32 @@ import {
   CheckCircle2,
   Clock,
   Globe,
+  Lock,
+  MessageSquare,
+  Mic,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import {
   AudiencePreference,
+  ConversationMode,
   InterestTag,
   MatchLifecycleState,
   MatchProposal,
+  MatchingMode,
   UserProfile,
 } from '../types/domain';
+import { INTEREST_OPTIONS } from '../constants/appContent';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Avatar } from '../components/ui/Avatar';
 import { StateView } from '../components/ui/StateView';
+import { MediaPreview } from '../components/media/MediaPreview';
+import type { WebRTCConfig } from '../services/webrtcApi';
 import {
   acceptMatchProposal,
   cancelMatchingQueue,
@@ -29,19 +38,19 @@ import {
   rejectMatchProposal,
 } from '../services/matchingService';
 
-const INTEREST_OPTIONS: InterestTag[] = [
-  'Technology',
-  'AI and Machine Learning',
-  'Programming',
-  'Startups',
-  'Business',
-  'Career Development',
-  'Design',
-  'Education',
-  'Personal Growth',
-  'Entrepreneurship',
-  'Other',
-];
+export interface LobbyMatchPrefs {
+  matchingMode: MatchingMode;
+  conversationMode: ConversationMode;
+  audience: AudiencePreference;
+  language: string;
+  interests: InterestTag[];
+  topic: string;
+  relayOnly: boolean;
+}
+
+export interface AutoSearchRequest extends LobbyMatchPrefs {
+  nonce: number;
+}
 
 interface ConnectLobbyPageProps {
   defaultAudience?: AudiencePreference;
@@ -49,8 +58,24 @@ interface ConnectLobbyPageProps {
   defaultInterests?: InterestTag[];
   defaultTopic?: string;
   liveOnlineCount: number | null;
-  onEnterChat: (peer: UserProfile, topic: string, conversationId: string) => void;
+  webrtcConfig?: WebRTCConfig | null;
+  isAdultVerified?: boolean;
+  isMinor?: boolean;
+  autoSearchRequest?: AutoSearchRequest | null;
+  onEnterChat: (
+    peer: UserProfile,
+    topic: string,
+    conversationId: string,
+    conversationMode?: ConversationMode,
+    prefs?: LobbyMatchPrefs
+  ) => void;
 }
+
+const MODE_LABELS: Record<ConversationMode, string> = {
+  text_chat: 'Text Chat',
+  audio_call: 'Audio Call',
+  video_call: 'Video Call',
+};
 
 export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   defaultAudience = 'Anyone',
@@ -58,8 +83,18 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   defaultInterests = ['Technology', 'AI and Machine Learning'],
   defaultTopic = 'Building reliable real-world AI products',
   liveOnlineCount,
+  webrtcConfig = null,
+  isAdultVerified = false,
+  isMinor = false,
+  autoSearchRequest = null,
   onEnterChat,
 }) => {
+  const [conversationMode, setConversationMode] = useState<ConversationMode>('text_chat');
+  const [mediaReady, setMediaReady] = useState(true);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [adultConsentChecked, setAdultConsentChecked] = useState(Boolean(isAdultVerified));
+  const [relayOnly, setRelayOnly] = useState(Boolean(webrtcConfig?.turn_force_relay));
+
   const [randomAudience, setRandomAudience] =
     useState<AudiencePreference>(defaultAudience);
   const [interestAudience, setInterestAudience] =
@@ -74,30 +109,76 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
 
   const [matchState, setMatchState] = useState<MatchLifecycleState>('idle');
   const [activeTopic, setActiveTopic] = useState('');
+  const [activeMatchingMode, setActiveMatchingMode] = useState<MatchingMode>('random');
   const [proposal, setProposal] = useState<MatchProposal | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Refs to prevent stale closures inside WebSocket & polling callbacks
+  const videoCallingEnabled = Boolean(webrtcConfig?.video_calling_enabled);
+  const hasTurn = Boolean(webrtcConfig?.has_turn);
+  const isCallMode = conversationMode === 'audio_call' || conversationMode === 'video_call';
+
+  // Refs to prevent stale closures inside WebSocket, auto-search & polling callbacks
   const activeTopicRef = useRef(activeTopic);
   activeTopicRef.current = activeTopic;
+  const activeMatchingModeRef = useRef(activeMatchingMode);
+  activeMatchingModeRef.current = activeMatchingMode;
+  const conversationModeRef = useRef(conversationMode);
+  conversationModeRef.current = conversationMode;
   const proposalRef = useRef(proposal);
   proposalRef.current = proposal;
   const onEnterChatRef = useRef(onEnterChat);
   onEnterChatRef.current = onEnterChat;
   const enteredConversationRef = useRef<string | null>(null);
+  const pendingAutoSearchNonceRef = useRef<number | null>(null);
+
+  const prefsSnapshotRef = useRef<LobbyMatchPrefs>({
+    matchingMode: 'random',
+    conversationMode: 'text_chat',
+    audience: defaultAudience,
+    language: defaultLanguage || 'English',
+    interests: selectedInterests,
+    topic: defaultTopic,
+    relayOnly: false,
+  });
+
+  useEffect(() => {
+    setAdultConsentChecked(Boolean(isAdultVerified));
+  }, [isAdultVerified]);
+
+  useEffect(() => {
+    if (webrtcConfig?.turn_force_relay) {
+      setRelayOnly(true);
+    }
+  }, [webrtcConfig?.turn_force_relay]);
 
   const completeMatchAndEnter = useCallback(
-    (peer: UserProfile | undefined, chosenTopic: string | undefined, conversationId: string | undefined) => {
+    (
+      peer: UserProfile | undefined,
+      chosenTopic: string | undefined,
+      conversationId: string | undefined,
+      completedConvMode?: ConversationMode
+    ) => {
       if (!conversationId || !peer) return;
-      // Guard against duplicate navigation from simultaneous WS + HTTP + poll
       if (enteredConversationRef.current === conversationId) return;
       enteredConversationRef.current = conversationId;
+
+      const resolvedMode: ConversationMode =
+        completedConvMode ||
+        proposalRef.current?.conversationMode ||
+        conversationModeRef.current ||
+        'text_chat';
+
       setProposal(null);
       setMatchState('idle');
       onEnterChatRef.current(
         peer,
         chosenTopic || activeTopicRef.current || peer.headline || 'Matched Conversation',
-        conversationId
+        conversationId,
+        resolvedMode,
+        {
+          ...prefsSnapshotRef.current,
+          conversationMode: resolvedMode,
+        }
       );
     },
     []
@@ -112,9 +193,11 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
       completeMatchAndEnter(
         peer,
         statusData.topic || proposalRef.current?.topic,
-        statusData.conversation_id
+        statusData.conversation_id,
+        statusData.conversation_mode
       );
     } else if (statusData.status === 'MATCH_FOUND' && statusData.peer) {
+      const convMode = (statusData.conversation_mode || conversationModeRef.current || 'text_chat') as ConversationMode;
       setProposal({
         matchId: statusData.match_id,
         peer: statusData.peer,
@@ -124,6 +207,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
           statusData.peer.headline ||
           'Spontaneous Networking Session',
         mode: statusData.mode || 'random',
+        conversationMode: convMode,
         expiresAtIso:
           statusData.expires_at || new Date(Date.now() + 30000).toISOString(),
         selfAccepted: Boolean(statusData.self_accepted),
@@ -134,6 +218,9 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         statusData.self_accepted ? 'awaiting_peer_acceptance' : 'match_found'
       );
     } else if (statusData.status === 'QUEUED') {
+      if (statusData.conversation_mode) {
+        setConversationMode(statusData.conversation_mode as ConversationMode);
+      }
       setMatchState('queuing');
     }
   }, [completeMatchAndEnter]);
@@ -146,6 +233,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     const unsubWs = matchingWs.onEvent((event) => {
       if (event.type === 'matching.found') {
         setErrorMessage(null);
+        const convMode = (event.conversation_mode || conversationModeRef.current || 'text_chat') as ConversationMode;
         setProposal({
           matchId: event.match_id,
           peer: event.peer,
@@ -155,6 +243,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
             event.peer?.headline ||
             'Spontaneous Networking Session',
           mode: event.mode || 'random',
+          conversationMode: convMode,
           expiresAtIso:
             event.expires_at || new Date(Date.now() + 30000).toISOString(),
           selfAccepted: false,
@@ -170,7 +259,8 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         completeMatchAndEnter(
           event.peer || proposalRef.current?.peer,
           event.topic || proposalRef.current?.topic,
-          event.conversation_id
+          event.conversation_id,
+          event.conversation_mode
         );
       } else if (event.type === 'matching.rejected') {
         setProposal(null);
@@ -228,30 +318,116 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     );
   };
 
-  const startMatching = async (mode: 'random' | 'interest') => {
-    const chosenTopic =
-      mode === 'random'
-        ? `Spontaneous Conversation · ${randomAudience}`
-        : topic.trim() || selectedInterests.join(', ') || 'General Discussion';
+  const canStartSelectedCall =
+    !isCallMode ||
+    (videoCallingEnabled &&
+      !isMinor &&
+      mediaReady &&
+      (isAdultVerified || adultConsentChecked));
 
-    enteredConversationRef.current = null;
-    setErrorMessage(null);
-    setActiveTopic(chosenTopic);
-    setMatchState('queuing');
+  const startMatching = useCallback(
+    async (
+      mode: MatchingMode,
+      overridePrefs?: Partial<LobbyMatchPrefs>
+    ) => {
+      const resolvedConvMode = overridePrefs?.conversationMode ?? conversationMode;
+      const resolvedAudience =
+        overridePrefs?.audience ?? (mode === 'random' ? randomAudience : interestAudience);
+      const resolvedLanguage = overridePrefs?.language ?? language;
+      const resolvedInterests = overridePrefs?.interests ?? selectedInterests;
+      const resolvedTopic = overridePrefs?.topic ?? topic;
+      const resolvedRelayOnly = overridePrefs?.relayOnly ?? relayOnly;
 
-    try {
-      await joinMatchingQueue(mode, {
+      const chosenTopic =
+        mode === 'random'
+          ? `Spontaneous ${MODE_LABELS[resolvedConvMode]} · ${resolvedAudience}`
+          : resolvedTopic.trim() || resolvedInterests.join(', ') || 'General Discussion';
+
+      prefsSnapshotRef.current = {
+        matchingMode: mode,
+        conversationMode: resolvedConvMode,
+        audience: resolvedAudience,
+        language: resolvedLanguage,
+        interests: resolvedInterests,
         topic: chosenTopic,
-        audience: mode === 'random' ? randomAudience : interestAudience,
-        language,
-        ...(mode === 'interest' ? { interests: selectedInterests } : {}),
-      });
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to reach matching queue.'
-      );
-      setMatchState('error');
+        relayOnly: resolvedRelayOnly,
+      };
+
+      enteredConversationRef.current = null;
+      setErrorMessage(null);
+      setActiveMatchingMode(mode);
+      setActiveTopic(chosenTopic);
+      setMatchState('queuing');
+
+      try {
+        await joinMatchingQueue(mode, {
+          topic: chosenTopic,
+          audience: resolvedAudience,
+          language: resolvedLanguage,
+          conversationMode: resolvedConvMode,
+          confirmAdult: Boolean(isAdultVerified || adultConsentChecked),
+          ...(mode === 'interest' ? { interests: resolvedInterests } : {}),
+        });
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Unable to reach matching queue.'
+        );
+        setMatchState('error');
+      }
+    },
+    [
+      adultConsentChecked,
+      conversationMode,
+      interestAudience,
+      isAdultVerified,
+      language,
+      randomAudience,
+      relayOnly,
+      selectedInterests,
+      topic,
+    ]
+  );
+
+  // Automatic search triggered by clicking "Next Person" inside a call
+  useEffect(() => {
+    if (!autoSearchRequest) return;
+    if (pendingAutoSearchNonceRef.current === autoSearchRequest.nonce) return;
+
+    const targetMode = autoSearchRequest.conversationMode;
+    setConversationMode(targetMode);
+    setLanguage(autoSearchRequest.language);
+    setSelectedInterests(autoSearchRequest.interests);
+    setTopic(autoSearchRequest.topic);
+    setRelayOnly(autoSearchRequest.relayOnly);
+    if (autoSearchRequest.matchingMode === 'random') {
+      setRandomAudience(autoSearchRequest.audience);
+    } else {
+      setInterestAudience(autoSearchRequest.audience);
     }
+
+    if (
+      (targetMode === 'audio_call' || targetMode === 'video_call') &&
+      (!videoCallingEnabled || isMinor || !mediaReady)
+    ) {
+      // Wait for MediaPreview to finish re-acquiring permission
+      return;
+    }
+
+    pendingAutoSearchNonceRef.current = autoSearchRequest.nonce;
+    void startMatching(autoSearchRequest.matchingMode, autoSearchRequest);
+  }, [autoSearchRequest, isMinor, mediaReady, startMatching, videoCallingEnabled]);
+
+  const handleSelectConversationMode = (nextMode: ConversationMode) => {
+    if ((nextMode === 'audio_call' || nextMode === 'video_call') && (!videoCallingEnabled || isMinor)) {
+      return;
+    }
+    setMediaError(null);
+    if (nextMode === 'text_chat') {
+      setMediaReady(true);
+    } else {
+      setMediaReady(false);
+    }
+    setConversationMode(nextMode);
   };
 
   const handleAcceptMatch = async () => {
@@ -263,7 +439,8 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         completeMatchAndEnter(
           res.data.peer || proposal.peer,
           res.data.topic || proposal.topic,
-          res.data.conversation_id
+          res.data.conversation_id,
+          res.data.conversation_mode || proposal.conversationMode
         );
         return;
       }
@@ -290,6 +467,9 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
 
   // Active Matching Experience
   if (matchState !== 'idle') {
+    const proposalMode = proposal?.conversationMode || conversationMode;
+    const isMediaProposal = proposalMode === 'audio_call' || proposalMode === 'video_call';
+
     return (
       <div className="max-w-xl mx-auto py-6 space-y-6">
         {matchState === 'queuing' && (
@@ -297,12 +477,21 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
             <div className="relative mx-auto h-20 w-20 flex items-center justify-center">
               <span className="absolute inset-0 rounded-full border border-[#7667F7]/40 animate-ping" />
               <div className="relative h-14 w-14 rounded-full bg-[#7667F7]/20 border border-[#7667F7] flex items-center justify-center">
-                <Sparkles className="h-6 w-6 text-[#7667F7]" />
+                {conversationMode === 'video_call' ? (
+                  <Video className="h-6 w-6 text-[#7667F7]" />
+                ) : conversationMode === 'audio_call' ? (
+                  <Mic className="h-6 w-6 text-[#36B9E9]" />
+                ) : (
+                  <Sparkles className="h-6 w-6 text-[#7667F7]" />
+                )}
               </div>
             </div>
             <div>
+              <span className="inline-block px-3 py-1 rounded-full text-[11px] font-medium bg-[#7667F7]/15 border border-[#7667F7]/30 text-[#C4BFFF] mb-3">
+                {MODE_LABELS[conversationMode]} · {activeMatchingMode === 'random' ? 'Random' : 'Interest'}
+              </span>
               <h2 className="font-display text-xl font-semibold">
-                Finding someone interesting...
+                Finding someone compatible…
               </h2>
               <p className="text-sm text-[#9299AC] mt-2">
                 {activeTopic} · {language}
@@ -320,11 +509,16 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
           matchState === 'awaiting_peer_acceptance') &&
           proposal && (
             <Card className="p-6 sm:p-8 space-y-6 border-[#7667F7]/35">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[#30C48D]">Match Found</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-[#30C48D]">Match Found</span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-white/[0.06] text-[#F5F6FA] text-[11px]">
+                    {MODE_LABELS[proposalMode]}
+                  </span>
+                </div>
                 <span className="text-[#9299AC] inline-flex items-center gap-1.5">
                   <ShieldCheck className="h-4 w-4 text-[#30C48D]" />
-                  Mutual acceptance required
+                  Mutual consent required
                 </span>
               </div>
 
@@ -366,13 +560,28 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
                 </p>
               )}
 
+              {isMediaProposal && (
+                <div className="p-3 rounded-xl bg-[#36B9E9]/10 border border-[#36B9E9]/25 text-xs text-[#BAE6FD] flex items-start gap-2">
+                  <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-[#36B9E9]" />
+                  <span>
+                    Camera and microphone media will only start transmitting after both you and{' '}
+                    {proposal.peer.displayName} consent by accepting this call.
+                  </span>
+                </div>
+              )}
+
               {matchState === 'match_found' ? (
                 <div className="grid sm:grid-cols-2 gap-3 pt-2">
                   <Button variant="outline" onClick={handleDeclineMatch}>
                     <X className="h-4 w-4" /> Decline Match
                   </Button>
                   <Button onClick={handleAcceptMatch}>
-                    <CheckCircle2 className="h-4 w-4" /> Start Conversation
+                    <CheckCircle2 className="h-4 w-4" />
+                    {proposalMode === 'video_call'
+                      ? 'Consent & Start Video Call'
+                      : proposalMode === 'audio_call'
+                      ? 'Consent & Start Audio Call'
+                      : 'Start Conversation'}
                   </Button>
                 </div>
               ) : (
@@ -380,7 +589,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
                   <div className="flex items-center gap-2.5 text-sm">
                     <Clock className="h-4 w-4 text-[#7667F7] shrink-0" />
                     <span>
-                      Waiting for {proposal.peer.displayName} to accept...
+                      Waiting for {proposal.peer.displayName} to confirm…
                     </span>
                   </div>
                   <Button
@@ -399,7 +608,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
           <StateView
             kind="no_users"
             title="No users available for these filters"
-            description="Nobody is currently queued with that exact topic and audience. Broaden your filters or try Random Connect."
+            description="Nobody is currently queued with that exact mode and audience. Broaden your filters or try Text Chat."
             actionLabel="Return to Lobby"
             onAction={() => setMatchState('idle')}
           />
@@ -418,7 +627,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         {matchState === 'error' && (
           <StateView
             kind="error"
-            title="Unable to reach matching queue"
+            title="Unable to start matching"
             description={
               errorMessage ||
               'Connection to the matching service failed. Please retry in a moment.'
@@ -436,7 +645,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-white/[0.07]">
         <div>
@@ -447,8 +656,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
             Who would you like to meet today?
           </h1>
           <p className="text-sm text-[#9299AC] mt-1">
-            Start a spontaneous conversation or match around shared interests and
-            language.
+            Choose Text Chat, Audio Call, or Video Call and match randomly or around shared interests.
           </p>
         </div>
 
@@ -481,11 +689,160 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
             <span className="tabular-nums">
               {liveOnlineCount !== null
                 ? `${liveOnlineCount} available`
-                : 'Connecting to lobby...'}
+                : 'Connecting to lobby…'}
             </span>
           </div>
         </div>
       </div>
+
+      {/* Conversation Mode Selector */}
+      <Card className="p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-xs font-semibold text-[#F5F6FA]">
+              Conversation Mode
+            </span>
+            <p className="text-xs text-[#9299AC] mt-0.5">
+              You are always paired with someone in the same mode.
+            </p>
+          </div>
+          {!videoCallingEnabled && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 text-[#9299AC]">
+              <Lock className="h-3 w-3" />
+              Audio &amp; Video gated by feature flag
+            </span>
+          )}
+          {videoCallingEnabled && isMinor && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-[#7F1D1D]/40 border border-[#F16C79]/30 text-[#FCA5A5]">
+              <ShieldCheck className="h-3 w-3" />
+              Audio &amp; Video restricted to verified 18+ accounts
+            </span>
+          )}
+        </div>
+
+        <div className="grid sm:grid-cols-3 gap-3">
+          {(
+            [
+              {
+                id: 'text_chat' as ConversationMode,
+                label: 'Text Chat',
+                desc: 'Real-time encrypted text conversation',
+                Icon: MessageSquare,
+                disabled: false,
+              },
+              {
+                id: 'audio_call' as ConversationMode,
+                label: 'Audio Call',
+                desc: 'Live voice P2P + optional side text chat',
+                Icon: Mic,
+                disabled: !videoCallingEnabled || isMinor,
+              },
+              {
+                id: 'video_call' as ConversationMode,
+                label: 'Video Call',
+                desc: 'Face-to-face WebRTC video + live text chat',
+                Icon: Video,
+                disabled: !videoCallingEnabled || isMinor,
+              },
+            ]
+          ).map(({ id, label, desc, Icon, disabled }) => {
+            const active = conversationMode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                disabled={disabled}
+                onClick={() => handleSelectConversationMode(id)}
+                className={`p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
+                  disabled
+                    ? 'bg-[#0B0D14]/60 border-white/[0.05] text-[#64748B] cursor-not-allowed opacity-70'
+                    : active
+                    ? 'bg-[#7667F7]/15 border-[#7667F7] text-[#F5F6FA] cursor-pointer'
+                    : 'bg-[#111522] border-white/[0.08] text-[#9299AC] hover:text-[#F5F6FA] hover:border-white/20 cursor-pointer'
+                }`}
+              >
+                <div
+                  className={`p-2 rounded-lg shrink-0 ${
+                    active ? 'bg-[#7667F7] text-white' : 'bg-white/[0.05]'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs sm:text-sm font-semibold">{label}</span>
+                    {disabled && !isMinor && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] text-[#9299AC]">
+                        Coming Soon
+                      </span>
+                    )}
+                    {disabled && isMinor && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#7F1D1D]/40 text-[#FCA5A5]">
+                        18+ Only
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#9299AC] mt-0.5">{desc}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Pre-Call Camera/Mic Preview + Safety Consent */}
+        {isCallMode && videoCallingEnabled && !isMinor && (
+          <div className="space-y-3 pt-1">
+            <MediaPreview
+              mode={conversationMode}
+              onReady={setMediaReady}
+              onError={setMediaError}
+            />
+
+            <div className="rounded-xl bg-[#0B0D14] border border-white/[0.08] p-3.5 space-y-2.5 text-xs">
+              <div className="flex items-start gap-2 text-[#9299AC]">
+                <ShieldCheck className="h-4 w-4 text-[#30C48D] shrink-0 mt-0.5" />
+                <span>
+                  Community Guidelines: be respectful, no harassment or nudity, no unauthorized recording. Live media starts only after mutual acceptance.
+                </span>
+              </div>
+
+              {!isAdultVerified && (
+                <label className="flex items-start gap-2.5 cursor-pointer text-[#F5F6FA] pt-1">
+                  <input
+                    type="checkbox"
+                    checked={adultConsentChecked}
+                    onChange={(e) => setAdultConsentChecked(e.target.checked)}
+                    className="mt-0.5 accent-[#7667F7]"
+                  />
+                  <span>
+                    I confirm I am 18+ years old and agree to Studable&apos;s audio/video community safety rules.
+                  </span>
+                </label>
+              )}
+
+              {hasTurn && (
+                <label className="flex items-center gap-2.5 cursor-pointer text-[#9299AC] pt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={relayOnly}
+                    disabled={Boolean(webrtcConfig?.turn_force_relay)}
+                    onChange={(e) => setRelayOnly(e.target.checked)}
+                    className="accent-[#7667F7]"
+                  />
+                  <span>
+                    Hide my IP address using TURN relay routing
+                    {webrtcConfig?.turn_force_relay ? ' (enforced by server)' : ''}
+                  </span>
+                </label>
+              )}
+            </div>
+
+            {mediaError && (
+              <p className="text-xs text-[#F5B4B4]">{mediaError}</p>
+            )}
+          </div>
+        )}
+      </Card>
 
       {/* Two Matching Options */}
       <div className="grid lg:grid-cols-2 gap-6">
@@ -493,7 +850,9 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
           <div className="space-y-5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-[#7667F7]">Random Connect</span>
-              <span className="text-[#9299AC]">Spontaneous 1-on-1</span>
+              <span className="text-[#9299AC]">
+                Instant 1-on-1 · {MODE_LABELS[conversationMode]}
+              </span>
             </div>
 
             <div>
@@ -501,7 +860,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
                 Meet someone unexpected
               </h2>
               <p className="text-sm text-[#9299AC] mt-1">
-                Fast matching based on audience preference and language.
+                Fast instant matching based on audience preference and language.
               </p>
             </div>
 
@@ -533,9 +892,10 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
           <Button
             size="lg"
             className="w-full mt-8"
+            disabled={!canStartSelectedCall}
             onClick={() => startMatching('random')}
           >
-            Connect Now
+            Start Matching ({MODE_LABELS[conversationMode]})
           </Button>
         </Card>
 
@@ -545,7 +905,9 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
               <span className="font-semibold text-[#36B9E9]">
                 Interest Connect
               </span>
-              <span className="text-[#9299AC]">Topic-aligned</span>
+              <span className="text-[#9299AC]">
+                Topic-aligned · {MODE_LABELS[conversationMode]}
+              </span>
             </div>
 
             <div>
@@ -624,9 +986,10 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
             variant="secondary"
             size="lg"
             className="w-full mt-6"
+            disabled={!canStartSelectedCall}
             onClick={() => startMatching('interest')}
           >
-            <RefreshCw className="h-4 w-4" /> Find Someone
+            <RefreshCw className="h-4 w-4" /> Start Matching ({MODE_LABELS[conversationMode]})
           </Button>
         </Card>
       </div>
