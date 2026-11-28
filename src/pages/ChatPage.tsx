@@ -1,3 +1,4 @@
+
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Ban,
@@ -17,6 +18,7 @@ import { Modal } from '../components/ui/Modal';
 interface ChatPageProps {
   peer: UserProfile;
   topic: string;
+  currentUserId: string;
   initialMessages: ChatMessage[];
   isConnected: boolean;
   isConnectionPending: boolean;
@@ -33,6 +35,7 @@ interface ChatPageProps {
 export const ChatPage: React.FC<ChatPageProps> = ({
   peer,
   topic,
+  currentUserId,
   initialMessages,
   isConnected,
   isConnectionPending,
@@ -177,18 +180,17 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         </div>
 
         {initialMessages.map((msg) => {
-          const isSelf = msg.senderId === 'usr_self';
+          const isSelf = msg.senderId === currentUserId;
           return (
             <div
               key={msg.id}
               className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[82%] sm:max-w-[68%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
-                  isSelf
+                className={`max-w-[82%] sm:max-w-[68%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${isSelf
                     ? 'bg-[#7667F7] text-[#F5F6FA] rounded-br-sm'
                     : 'bg-[#171B29] border border-white/[0.07] text-[#F5F6FA] rounded-bl-sm'
-                }`}
+                  }`}
               >
                 {msg.content}
               </div>

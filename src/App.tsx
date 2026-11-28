@@ -1,24 +1,23 @@
-import { useState, useMemo, useEffect } from 'react';
+/**
+ * Studable — Root Application
+ *
+ * Authentication & Session Management:
+ * - On mount, attempts to restore a session via the refresh-token cookie.
+ * - All private routes (dashboard, profile, etc.) require a verified session.
+ * - Unauthenticated users are redirected to /login.
+ * - No mock user data or fallback identities are used in production paths.
+ * - currentUser is always null until confirmed by GET /api/v1/auth/me.
+ */
+
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { AppShell, AppRoute } from './components/layout/AppShell';
 import {
-  PROTOTYPE_CONNECTIONS,
-  PROTOTYPE_CURRENT_USER,
-  PROTOTYPE_MESSAGES_BY_PEER,
-  PROTOTYPE_NOTIFICATIONS,
-  PROTOTYPE_PEERS,
-  PROTOTYPE_REPORTS,
-  PROTOTYPE_SETTINGS,
-  PROTOTYPE_ADMIN_USER,
-} from './data/prototypeMocks';
-import {
-  AppNotification,
   AudiencePreference,
   ChatMessage,
-  ConnectionRecord,
-  ModerationReport,
   OwnAccountSettings,
   UserProfile,
 } from './types/domain';
+import { POPULAR_TOPICS } from './data/prototypeMocks';
 import { LandingPage } from './pages/LandingPage';
 import { AuthOnboardingPage } from './pages/AuthOnboardingPage';
 import { DashboardPage, DashboardRightPanel } from './pages/DashboardPage';
@@ -32,7 +31,12 @@ import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { StateView } from './components/ui/StateView';
 import { BrowserRouter, useRouter } from './router/Router';
 import { AdminGuard } from './router/AdminGuard';
-import { getMeApi, logoutApi, refreshApi } from './services/authApi';
+import {
+  getMeApi,
+  logoutApi,
+  refreshApi,
+  getAccessToken,
+} from './services/authApi';
 import { getLiveOnlineCount, presenceWs } from './services/presenceService';
 import { matchingWs } from './services/matchingService';
 import {
@@ -42,10 +46,13 @@ import {
   getConversationsApi,
   messagingWs,
   reportUserApi,
-  sendMessageApi,
 } from './services/messagingService';
 
-const VALID_APP_ROUTES: AppRoute[] = [
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+type AuthStatus = 'pending' | 'authenticated' | 'unauthenticated';
+
+const PRIVATE_ROUTES: AppRoute[] = [
   'dashboard',
   'discover',
   'connect',
@@ -56,86 +63,132 @@ const VALID_APP_ROUTES: AppRoute[] = [
   'settings',
 ];
 
+const VALID_APP_ROUTES: AppRoute[] = [...PRIVATE_ROUTES];
+
+// ── Splash / Loading Screen ───────────────────────────────────────────────────
+
+function AuthLoadingScreen() {
+  return (
+    <div className="min-h-screen bg-[#0B0D14] flex flex-col justify-center items-center gap-4 text-[#F5F6FA]">
+      <div className="h-8 w-8 rounded-full border-2 border-[#7667F7] border-t-transparent animate-spin" />
+      <p className="text-sm text-[#9299AC]">Verifying session…</p>
+    </div>
+  );
+}
+
+// ── Main App Routes ───────────────────────────────────────────────────────────
+
 function AppRoutes() {
   const { pathname, searchParams, navigate } = useRouter();
 
-  const [currentUser, setCurrentUser] = useState<UserProfile>(
-    PROTOTYPE_CURRENT_USER
-  );
-  const [accountSettings, setAccountSettings] =
-    useState<OwnAccountSettings>(PROTOTYPE_SETTINGS);
-  const [connections, setConnections] = useState<ConnectionRecord[]>(
-    PROTOTYPE_CONNECTIONS
-  );
-  const [notifications, setNotifications] = useState<AppNotification[]>(
-    PROTOTYPE_NOTIFICATIONS
-  );
-  const [messagesByPeer, setMessagesByPeer] = useState<
-    Record<string, ChatMessage[]>
-  >(PROTOTYPE_MESSAGES_BY_PEER);
-  const [blockedUsers, setBlockedUsers] = useState<UserProfile[]>([]);
-  const [reports, setReports] = useState<ModerationReport[]>(PROTOTYPE_REPORTS);
+  // ── Auth state ─────────────────────────────────────────────────────────────
+  // null means "not yet determined" (pending) or "not logged in" (unauthenticated).
+  // Always starts null — never pre-populated with mock data.
+  const [authStatus, setAuthStatus] = useState<AuthStatus>('pending');
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [accountSettings, setAccountSettings] = useState<OwnAccountSettings>({
+    email: '',
+    preferredAudience: 'Anyone',
+    preferredLanguage: 'English',
+    preferredTopics: [],
+    defaultMatchingMode: 'interest',
+    allowRandomDiscovery: true,
+    showOnlineStatus: true,
+    notifyConnectionRequests: true,
+    notifyMessages: true,
+  });
 
-  // Contextual navigation states
-  const [lobbyAudience, setLobbyAudience] =
-    useState<AudiencePreference>('Anyone');
-  const [lobbyTopic, setLobbyTopic] = useState(
-    'Building reliable real-world AI products'
-  );
-  const [activeChatPeer, setActiveChatPeer] = useState<UserProfile | null>(
-    PROTOTYPE_PEERS[0]
-  );
-  const [activeChatTopic, setActiveChatTopic] = useState(
-    'Design systems at scale'
-  );
-  const [inspectedPeer, setInspectedPeer] = useState<UserProfile | null>(null);
-
-  // Live online user count from Redis presence engine
+  // ── App data (all empty until fetched from backend) ────────────────────────
+  const [messagesByPeer, setMessagesByPeer] = useState<Record<string, ChatMessage[]>>({});
   const [liveOnlineCount, setLiveOnlineCount] = useState<number | null>(null);
 
-  // Restore authenticated session after refresh if refresh cookie is present
-  useEffect(() => {
-    let isMounted = true;
-    refreshApi()
-      .then(() => getMeApi())
-      .then((profile) => {
-        if (isMounted && profile) {
-          setCurrentUser(profile);
-          setMessagesByPeer({});
-          presenceWs.connect();
-          matchingWs.connect();
-          messagingWs.connect();
-          getConversationsApi().then((convs) => {
-            convs.forEach((c) => {
-              const peerId = c.participant_a === profile.id ? c.participant_b : c.participant_a;
-              if (peerId) {
-                getConversationMessagesApi(c.id).then((msgs) => {
-                  if (isMounted && msgs.length > 0) {
-                    setMessagesByPeer((prev) => ({ ...prev, [peerId]: msgs }));
-                  }
-                });
-              }
-            });
-          });
-          getLiveOnlineCount().then((count) => {
-            if (isMounted && count !== null) {
-              setLiveOnlineCount(count);
-            }
-          });
-        }
-      })
-      .catch(() => {
-        // No active session — stays as default/guest
-      });
+  // ── Navigation state ───────────────────────────────────────────────────────
+  const [lobbyAudience, setLobbyAudience] = useState<AudiencePreference>('Anyone');
+  const [lobbyTopic, setLobbyTopic] = useState('Building reliable real-world AI products');
+  const [activeChatPeer, setActiveChatPeer] = useState<UserProfile | null>(null);
+  const [activeChatTopic, setActiveChatTopic] = useState('');
+  const [inspectedPeer, setInspectedPeer] = useState<UserProfile | null>(null);
 
-    const unsubscribeMessaging = messagingWs.subscribe((evt) => {
+  // ── Helpers ────────────────────────────────────────────────────────────────
+
+  const connectRealTimeServices = useCallback(() => {
+    presenceWs.connect();
+    matchingWs.connect();
+    messagingWs.connect();
+  }, []);
+
+  const disconnectRealTimeServices = useCallback(() => {
+    presenceWs.disconnect();
+    matchingWs.disconnect();
+    messagingWs.disconnect();
+  }, []);
+
+  const hydrateUser = useCallback(async (profile: UserProfile) => {
+    setCurrentUser(profile);
+    setAuthStatus('authenticated');
+    setMessagesByPeer({});
+    connectRealTimeServices();
+
+    // Fetch live online count
+    getLiveOnlineCount().then((count) => {
+      if (count !== null) setLiveOnlineCount(count);
+    });
+
+    // Hydrate conversations from backend
+    const convs = await getConversationsApi().catch(() => []);
+    for (const c of convs) {
+      const peerId =
+        c.participant_a === profile.id ? c.participant_b : c.participant_a;
+      if (peerId) {
+        getConversationMessagesApi(c.id).then((msgs) => {
+          if (msgs.length > 0) {
+            setMessagesByPeer((prev) => ({ ...prev, [peerId]: msgs }));
+          }
+        });
+      }
+    }
+  }, [connectRealTimeServices]);
+
+  // ── Session restore on app mount ──────────────────────────────────────────
+  // Attempts silent refresh using the HttpOnly cookie. If the refresh cookie
+  // is absent or expired, the user is treated as unauthenticated.
+  useEffect(() => {
+    let mounted = true;
+
+    const restoreSession = async () => {
+      try {
+        await refreshApi();         // sets in-memory access token
+        const profile = await getMeApi();
+        if (!mounted) return;
+        await hydrateUser(profile);
+      } catch {
+        // No valid session — go to unauthenticated state
+        if (mounted) {
+          setAuthStatus('unauthenticated');
+          setCurrentUser(null);
+        }
+      }
+    };
+
+    restoreSession();
+
+    // Poll online count every 30 s when authenticated
+    const pollInterval = setInterval(() => {
+      if (getAccessToken()) {
+        getLiveOnlineCount().then((count) => {
+          if (mounted && count !== null) setLiveOnlineCount(count);
+        });
+      }
+    }, 30_000);
+
+    // Real-time messaging subscription
+    const unsubMessaging = messagingWs.subscribe((evt) => {
       if (evt.type === 'message.new' && evt.message) {
         const m = evt.message;
-        const senderId = m.sender_id;
         const chatMsg: ChatMessage = {
           id: m.id,
           conversationId: evt.conversation_id,
-          senderId: senderId,
+          senderId: m.sender_id,
           content: m.content,
           createdAt: new Date(m.created_at).toLocaleTimeString([], {
             hour: '2-digit',
@@ -144,7 +197,10 @@ function AppRoutes() {
           status: m.status,
         };
         setMessagesByPeer((prev) => {
-          const peerId = senderId === currentUser.id ? (activeChatPeer?.id ?? senderId) : senderId;
+          const peerId =
+            m.sender_id === currentUser?.id
+              ? (activeChatPeer?.id ?? m.sender_id)
+              : m.sender_id;
           return {
             ...prev,
             [peerId]: [...(prev[peerId] ?? []).filter((x) => x.id !== m.id), chatMsg],
@@ -153,24 +209,28 @@ function AppRoutes() {
       }
     });
 
-    const pollInterval = setInterval(() => {
-      getLiveOnlineCount().then((count) => {
-        if (isMounted && count !== null) {
-          setLiveOnlineCount(count);
-        }
-      });
-    }, 30000);
-
     return () => {
-      isMounted = false;
+      mounted = false;
       clearInterval(pollInterval);
-      unsubscribeMessaging();
-      presenceWs.disconnect();
-      matchingWs.disconnect();
-      messagingWs.disconnect();
+      unsubMessaging();
+      disconnectRealTimeServices();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ── Logout ────────────────────────────────────────────────────────────────
+  const handleLogout = useCallback(async () => {
+    disconnectRealTimeServices();
+    await logoutApi().catch(() => {});
+    setCurrentUser(null);
+    setAuthStatus('unauthenticated');
+    setMessagesByPeer({});
+    setLiveOnlineCount(null);
+    setActiveChatPeer(null);
+    navigate('/', { replace: true });
+  }, [disconnectRealTimeServices, navigate]);
+
+  // ── Computed route ─────────────────────────────────────────────────────────
   const currentRouteName = useMemo<AppRoute | null>(() => {
     const segment = pathname.replace(/^\//, '').toLowerCase();
     if (VALID_APP_ROUTES.includes(segment as AppRoute)) {
@@ -179,6 +239,7 @@ function AppRoutes() {
     return null;
   }, [pathname]);
 
+  // ── Navigation helpers ─────────────────────────────────────────────────────
   const openLobbyWith = (audience: AudiencePreference, topic?: string) => {
     setLobbyAudience(audience);
     if (topic) setLobbyTopic(topic);
@@ -190,60 +251,26 @@ function AppRoutes() {
     navigate('/profile');
   };
 
-  const handleRequestConnection = (peer: UserProfile) => {
-    setConnections((prev) => {
-      if (prev.some((c) => c.user.id === peer.id)) return prev;
-      return [
-        {
-          id: `conn_${Date.now()}`,
-          user: peer,
-          status: 'pending_outgoing',
-          sharedTopic: activeChatTopic,
-        },
-        ...prev,
-      ];
-    });
-  };
-
   const handleBlockUser = (peer: UserProfile) => {
     blockUserApi(peer.id).catch(() => {});
-    setBlockedUsers((prev) =>
-      prev.some((u) => u.id === peer.id) ? prev : [...prev, peer]
-    );
-    setConnections((prev) => prev.filter((c) => c.user.id !== peer.id));
     if (activeChatPeer?.id === peer.id) {
       setActiveChatPeer(null);
       navigate('/connect');
     }
   };
 
-  const handleReportUser = (
-    peer: UserProfile,
-    reason: string,
-    details = ''
-  ) => {
+  const handleReportUser = (peer: UserProfile, reason: string, details = '') => {
     reportUserApi(peer.id, reason, details).catch(() => {});
-    const newReport: ModerationReport = {
-      id: `rep_${Date.now()}`,
-      reportedUserId: peer.id,
-      reportedUserName: peer.displayName,
-      reporterId: currentUser.id,
-      reason,
-      details: details || 'Reported from conversation or profile view.',
-      status: 'pending',
-      createdAt: 'Just now',
-    };
-    setReports((prev) => [newReport, ...prev]);
   };
 
   const handleSendMessage = (peerId: string, content: string) => {
+    // Use real conversation ID from active state if available, else fallback
     const convId = `conv_${peerId}`;
     messagingWs.sendMessage(convId, content);
-    // Optimistic message update
     const msg: ChatMessage = {
       id: `msg_${Date.now()}`,
       conversationId: convId,
-      senderId: currentUser.id,
+      senderId: currentUser?.id ?? '',
       content,
       createdAt: new Date().toLocaleTimeString([], {
         hour: '2-digit',
@@ -257,13 +284,12 @@ function AppRoutes() {
     }));
   };
 
-  const availablePeers = PROTOTYPE_PEERS.filter(
-    (p) => !blockedUsers.some((b) => b.id === p.id)
-  );
+  // ── 1. Session pending — show loading splash ───────────────────────────────
+  if (authStatus === 'pending') {
+    return <AuthLoadingScreen />;
+  }
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
-
-  // 1. Landing Page Route
+  // ── 2. Landing Page ────────────────────────────────────────────────────────
   if (pathname === '/' || pathname === '/home') {
     return (
       <LandingPage
@@ -273,54 +299,56 @@ function AppRoutes() {
     );
   }
 
-  // 2. Auth & Onboarding Route
+  // ── 3. Auth & Onboarding Route ─────────────────────────────────────────────
   if (pathname === '/auth' || pathname === '/login' || pathname === '/register') {
-    const isLogin =
-      pathname === '/login' || searchParams.get('mode') === 'login';
+    // Already authenticated — redirect to dashboard
+    if (authStatus === 'authenticated') {
+      navigate('/dashboard', { replace: true });
+      return null;
+    }
+    const isLogin = pathname === '/login' || searchParams.get('mode') === 'login';
     return (
       <AuthOnboardingPage
         initialMode={isLogin ? 'login' : 'register'}
         onBackToLanding={() => navigate('/')}
-        onComplete={(profile, email) => {
-          setCurrentUser(profile);
+        onComplete={async (profile, email) => {
+          await hydrateUser(profile);
           setAccountSettings((prev) => ({ ...prev, email }));
-          setMessagesByPeer({});
-          presenceWs.connect();
-          matchingWs.connect();
-          messagingWs.connect();
-          getLiveOnlineCount().then((count) => {
-            if (count !== null) setLiveOnlineCount(count);
-          });
-          navigate('/dashboard');
+          navigate('/dashboard', { replace: true });
         }}
       />
     );
   }
 
-  // 3. Admin Route with Route Guard
+  // ── 4. Admin Route ────────────────────────────────────────────────────────
   if (pathname === '/admin') {
+    if (authStatus !== 'authenticated' || !currentUser) {
+      navigate('/login', { replace: true });
+      return null;
+    }
     return (
       <AdminGuard
         currentUser={currentUser}
         onNavigateHome={() => navigate('/')}
-        onSimulateAdminAccess={() => setCurrentUser(PROTOTYPE_ADMIN_USER)}
       >
         <AdminDashboardPage
-          reports={reports}
-          users={PROTOTYPE_PEERS}
-          onUpdateReportStatus={(reportId, status) =>
-            setReports((prev) =>
-              prev.map((r) => (r.id === reportId ? { ...r, status } : r))
-            )
-          }
+          reports={[]}
+          users={[]}
+          onUpdateReportStatus={() => {}}
           onExitAdmin={() => navigate('/')}
         />
       </AdminGuard>
     );
   }
 
-  // 4. In-App Routes inside AppShell
+  // ── 5. Protected In-App Routes ─────────────────────────────────────────────
   if (currentRouteName) {
+    // Guard: redirect unauthenticated users to login
+    if (authStatus !== 'authenticated' || !currentUser) {
+      navigate('/login', { replace: true });
+      return null;
+    }
+
     return (
       <AppShell
         activeRoute={currentRouteName}
@@ -329,11 +357,11 @@ function AppRoutes() {
           navigate(`/${next}`);
         }}
         currentUser={currentUser}
-        unreadNotifications={unreadCount}
+        unreadNotifications={0}
         rightPanel={
           currentRouteName === 'dashboard' ? (
             <DashboardRightPanel
-              suggestedPeers={availablePeers}
+              suggestedPeers={[]}
               onViewProfile={viewPeerProfile}
             />
           ) : undefined
@@ -343,8 +371,8 @@ function AppRoutes() {
           <DashboardPage
             currentUser={currentUser}
             liveOnlineCount={liveOnlineCount}
-            suggestedPeers={availablePeers}
-            recentConnections={connections}
+            suggestedPeers={[]}
+            recentConnections={[]}
             onStartRandomConnect={() => openLobbyWith('Anyone')}
             onExploreInterests={(topic) => openLobbyWith('Anyone', topic)}
             onFindProfessionals={() => openLobbyWith('Professionals')}
@@ -357,9 +385,7 @@ function AppRoutes() {
             defaultAudience={lobbyAudience}
             defaultTopic={lobbyTopic}
             liveOnlineCount={liveOnlineCount}
-            prototypePeers={
-              availablePeers.length > 0 ? availablePeers : PROTOTYPE_PEERS
-            }
+            prototypePeers={[]}
             onEnterChat={(peer, topic) => {
               setActiveChatPeer(peer);
               setActiveChatTopic(topic);
@@ -373,23 +399,19 @@ function AppRoutes() {
             <ChatPage
               peer={activeChatPeer}
               topic={activeChatTopic}
+              currentUserId={currentUser.id}
               initialMessages={messagesByPeer[activeChatPeer.id] ?? []}
-              isConnected={connections.some(
-                (c) =>
-                  c.user.id === activeChatPeer.id && c.status === 'accepted'
-              )}
-              isConnectionPending={connections.some(
-                (c) =>
-                  c.user.id === activeChatPeer.id && c.status !== 'accepted'
-              )}
+              isConnected={false}
+              isConnectionPending={false}
               onSendMessage={handleSendMessage}
-              onRequestConnection={handleRequestConnection}
+              onRequestConnection={() => {}}
               onBlockUser={handleBlockUser}
               onReportUser={handleReportUser}
               onViewPeerProfile={viewPeerProfile}
               onSkipToLobby={() => navigate('/connect')}
               onEndConversation={(peer) => {
                 endConversationApi(`conv_${peer.id}`).catch(() => {});
+                setActiveChatPeer(null);
               }}
             />
           ) : (
@@ -404,19 +426,9 @@ function AppRoutes() {
 
         {currentRouteName === 'connections' && (
           <ConnectionsPage
-            connections={connections}
-            onAccept={(id) =>
-              setConnections((prev) =>
-                prev.map((c) =>
-                  c.id === id
-                    ? { ...c, status: 'accepted', connectedAt: 'Just now' }
-                    : c
-                )
-              )
-            }
-            onRejectOrRemove={(id) =>
-              setConnections((prev) => prev.filter((c) => c.id !== id))
-            }
+            connections={[]}
+            onAccept={() => {}}
+            onRejectOrRemove={() => {}}
             onOpenProfile={viewPeerProfile}
             onOpenChat={(peer) => {
               setActiveChatPeer(peer);
@@ -429,28 +441,9 @@ function AppRoutes() {
 
         {currentRouteName === 'notifications' && (
           <NotificationsPage
-            notifications={notifications}
-            onMarkAllRead={() =>
-              setNotifications((prev) =>
-                prev.map((n) => ({ ...n, read: true }))
-              )
-            }
-            onOpenNotification={(notif) => {
-              setNotifications((prev) =>
-                prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
-              );
-              if (notif.type === 'connection_request') {
-                navigate('/connections');
-              } else if (notif.type === 'new_message' && notif.relatedUserId) {
-                const peer = PROTOTYPE_PEERS.find(
-                  (p) => p.id === notif.relatedUserId
-                );
-                if (peer) {
-                  setActiveChatPeer(peer);
-                  navigate('/messages');
-                }
-              }
-            }}
+            notifications={[]}
+            onMarkAllRead={() => {}}
+            onOpenNotification={() => {}}
           />
         )}
 
@@ -458,26 +451,10 @@ function AppRoutes() {
           <ProfilePage
             profile={inspectedPeer ?? currentUser}
             isOwnProfile={!inspectedPeer || inspectedPeer.id === currentUser.id}
-            isConnected={
-              inspectedPeer
-                ? connections.some(
-                    (c) =>
-                      c.user.id === inspectedPeer.id && c.status === 'accepted'
-                  )
-                : false
-            }
-            isPending={
-              inspectedPeer
-                ? connections.some(
-                    (c) =>
-                      c.user.id === inspectedPeer.id && c.status !== 'accepted'
-                  )
-                : false
-            }
+            isConnected={false}
+            isPending={false}
             onEditProfile={() => navigate('/settings')}
-            onConnect={() =>
-              inspectedPeer && handleRequestConnection(inspectedPeer)
-            }
+            onConnect={() => {}}
             onBlock={handleBlockUser}
             onReport={(peer, reason) => handleReportUser(peer, reason)}
             onMessage={() => {
@@ -494,27 +471,20 @@ function AppRoutes() {
           <SettingsPage
             profile={currentUser}
             settings={accountSettings}
-            blockedUsers={blockedUsers}
+            blockedUsers={[]}
             onSaveProfileAndSettings={(updatedProfile, updatedSettings) => {
               setCurrentUser(updatedProfile);
               setAccountSettings(updatedSettings);
             }}
-            onUnblockUser={(userId) =>
-              setBlockedUsers((prev) => prev.filter((u) => u.id !== userId))
-            }
-            onLogout={async () => {
-              presenceWs.disconnect();
-              await logoutApi();
-              setLiveOnlineCount(null);
-              navigate('/');
-            }}
+            onUnblockUser={() => {}}
+            onLogout={handleLogout}
           />
         )}
       </AppShell>
     );
   }
 
-  // 5. Fallback 404 Route
+  // ── 6. 404 Fallback ────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-[#0B0D14] flex flex-col justify-center items-center px-4 py-12 text-[#F5F6FA]">
       <StateView

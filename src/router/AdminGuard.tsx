@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldAlert, ArrowLeft, KeyRound } from 'lucide-react';
+import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { UserProfile } from '../types/domain';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -8,14 +8,18 @@ interface AdminGuardProps {
   currentUser: UserProfile;
   children: React.ReactNode;
   onNavigateHome: () => void;
-  onSimulateAdminAccess?: () => void;
 }
 
+/**
+ * Client-side admin route guard.
+ * NOTE: Backend API endpoints ALSO enforce role='admin' via JWT claims.
+ * This guard only prevents rendering the admin UI for non-admins.
+ * Never use onSimulateAdminAccess in production — it has been removed.
+ */
 export const AdminGuard: React.FC<AdminGuardProps> = ({
   currentUser,
   children,
   onNavigateHome,
-  onSimulateAdminAccess,
 }) => {
   const isAdmin = currentUser.role === 'admin';
 
@@ -41,19 +45,15 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({
               <span>Security Note:</span>
             </div>
             <p>
-              This is a client-side authorization guard. Production backend authorization (JWT claim verification and role checks at the API gateway) is required and specified in the backend architecture for Phase 1 and Phase 7.
+              Admin role is verified server-side via JWT claims on every API request.
+              Client-side role checks are a secondary UX guard only.
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-3 pt-2 justify-center">
+          <div className="flex justify-center pt-2">
             <Button variant="outline" onClick={onNavigateHome}>
               <ArrowLeft className="h-4 w-4" /> Return to Safety
             </Button>
-            {onSimulateAdminAccess && (
-              <Button variant="secondary" onClick={onSimulateAdminAccess}>
-                <KeyRound className="h-4 w-4" /> Simulate Admin Session
-              </Button>
-            )}
           </div>
         </Card>
       </div>

@@ -152,7 +152,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </span>
           </div>
           <div className="divide-y divide-white/[0.06]">
-            {recentConnections.slice(0, 3).map((conn) => (
+            {recentConnections.length === 0 ? (
+              <p className="text-xs text-[#9299AC] py-2 text-center">
+                No connections yet. Start matching to meet people!
+              </p>
+            ) : (
+              recentConnections.slice(0, 3).map((conn) => (
               <button
                 key={conn.id}
                 type="button"
@@ -184,7 +189,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   {conn.status === 'accepted' ? 'Connected' : 'Pending'}
                 </span>
               </button>
-            ))}
+            ))
+            )}
           </div>
         </Card>
       </div>
@@ -210,7 +216,12 @@ export const DashboardRightPanel: React.FC<{
         Suggested Connections
       </h3>
       <div className="divide-y divide-white/[0.06] rounded-2xl bg-[#171B29] border border-white/[0.07] px-4">
-        {suggestedPeers.map((peer) => (
+        {suggestedPeers.length === 0 ? (
+          <p className="py-4 text-xs text-[#9299AC] text-center">
+            Suggestions will appear here after your first match.
+          </p>
+        ) : (
+          suggestedPeers.map((peer) => (
           <div key={peer.id} className="py-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <button
@@ -243,7 +254,8 @@ export const DashboardRightPanel: React.FC<{
             </div>
             <p className="text-xs text-[#9299AC] line-clamp-2">{peer.headline}</p>
           </div>
-        ))}
+        ))
+        )}
       </div>
     </div>
 
@@ -265,14 +277,9 @@ export const DashboardRightPanel: React.FC<{
       <h3 className="text-xs font-semibold text-[#9299AC] mb-3">
         Recent Activity
       </h3>
-      <ul className="space-y-2.5 text-xs text-[#9299AC]">
-        <li className="p-3 rounded-xl bg-[#171B29] border border-white/[0.06]">
-          Elena Vance accepted your connection request.
-        </li>
-        <li className="p-3 rounded-xl bg-[#171B29] border border-white/[0.06]">
-          Interest matching updated with AI and Machine Learning.
-        </li>
-      </ul>
+      <div className="p-4 rounded-xl bg-[#171B29] border border-white/[0.06] text-xs text-[#9299AC] text-center">
+        No recent activity yet. Start connecting to see updates here.
+      </div>
     </div>
   </>
 );
