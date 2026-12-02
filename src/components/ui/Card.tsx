@@ -12,15 +12,17 @@ export const Card: React.FC<CardProps> = ({
   className = '',
   interactive = false,
   onClick,
-}) => (
-  <div
-    onClick={onClick}
-    className={`rounded-2xl bg-[#171B29] border border-white/[0.07] p-6 transition-colors duration-150 ${
-      interactive
-        ? 'cursor-pointer hover:border-[#7667F7]/40 hover:bg-[#1B2031]'
-        : ''
-    } ${className}`}
-  >
-    {children}
-  </div>
-);
+}) => {
+  return (
+    <div
+      onClick={onClick}
+      className={`rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-xs)] ${
+        interactive
+          ? 'cursor-pointer transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]'
+          : ''
+      } ${className}`}
+    >
+      {children}
+    </div>
+  );
+};

@@ -1,50 +1,48 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
-  Compass,
   MessageSquare,
+  Radio,
   Search,
-  Sparkles,
   UserPlus,
   X,
 } from 'lucide-react';
-import {
-  ConnectionRecord,
-  DiscoverUserProfile,
-  InterestTag,
-  UserProfile,
-} from '../types/domain';
+import { Avatar } from '../components/ui/Avatar';
+import { Button } from '../components/ui/Button';
+import { StateView } from '../components/ui/StateView';
 import { INTEREST_OPTIONS } from '../constants/appContent';
 import {
   DiscoverAudienceFilter,
   DiscoverAvailabilityFilter,
   discoverUsersApi,
 } from '../services/discoverService';
-import { Avatar } from '../components/ui/Avatar';
-import { Button } from '../components/ui/Button';
-import { Card } from '../components/ui/Card';
-import { StateView } from '../components/ui/StateView';
+import type {
+  ConnectionRecord,
+  DiscoverConnectionState,
+  DiscoverUserProfile,
+  DiscoverUsersResult,
+  UserProfile,
+} from '../types/domain';
 
 interface DiscoverPageProps {
   connections: ConnectionRecord[];
-  blockedUserIds?: string[];
+  blockedUserIds: string[];
   liveOnlineCount: number | null;
-  onViewProfile: (user: UserProfile) => void;
-  onRequestConnection: (user: UserProfile) => Promise<void>;
-  onAcceptConnection: (connectionId: string) => Promise<void>;
-  onOpenChat: (user: UserProfile) => Promise<void>;
+  onViewProfile: (peer: UserProfile) => void;
+  onRequestConnection: (peer: UserProfile) => Promise<void> | void;
+  onAcceptConnection: (connectionId: string) => Promise<void> | void;
+  onOpenChat: (peer: UserProfile) => Promise<void> | void;
   onOpenConnectLobby: () => void;
 }
 
-const PAGE_SIZE = 12;
+const PAGE_LIMIT = 12;
 
 export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   connections,
-  blockedUserIds = [],
+  blockedUserIds,
   liveOnlineCount,
   onViewProfile,
   onRequestConnection,
@@ -56,190 +54,252 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [audience, setAudience] = useState<DiscoverAudienceFilter>('all');
   const [availability, setAvailability] = useState<DiscoverAvailabilityFilter>('all');
-  const [selectedInterests, setSelectedInterests] = useState<InterestTag[]>([]);
+  const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
   const [page, setPage] = useState(1);
 
-  const [users, setUsers] = useState<DiscoverUserProfile[]>([]);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
-  const [hasNext, setHasNext] = useState(false);
-  const [hasPrev, setHasPrev] = useState(false);
+  const [result, setResult] = useState<DiscoverUsersResult>({
+    items: [],
+    total: 0,
+    page: 1,
+    limit: PAGE_LIMIT,
+    totalPages: 0,
+    hasNext: false,
+    hasPrev: false,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [busyUserId, setBusyUserId] = useState<string | null>(null);
-  const [reloadNonce, setReloadNonce] = useState(0);
+  const [pendingActionUserId, setPendingActionUserId] = useState<string | null>(null);
 
-  // Debounce search query smoothly
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(searchInput.trim());
       setPage(1);
-    }, 300);
+    }, 280);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-
-    const load = async () => {
+  const loadUsers = useCallback(
+    async (signal?: AbortSignal) => {
       setLoading(true);
       setError(null);
       try {
-        const res = await discoverUsersApi(
+        const data = await discoverUsersApi(
           {
-            q: debouncedQuery,
+            q: debouncedQuery || undefined,
             audience,
-            interests: selectedInterests,
             availability,
+            interests: selectedInterests,
             page,
-            limit: PAGE_SIZE,
+            limit: PAGE_LIMIT,
           },
-          controller.signal
+          signal
         );
-        if (!active) return;
-        setUsers(res.items);
-        setTotal(res.total);
-        setTotalPages(res.totalPages);
-        setHasNext(res.hasNext);
-        setHasPrev(res.hasPrev);
-      } catch (err) {
-        if (!active || (err instanceof Error && err.name === 'AbortError')) {
-          return;
+        if (!signal?.aborted) {
+          setResult(data);
         }
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load members right now.'
-        );
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        setError(err instanceof Error ? err.message : 'Unable to load directory.');
       } finally {
-        if (active) setLoading(false);
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
       }
-    };
+    },
+    [audience, availability, debouncedQuery, page, selectedInterests]
+  );
 
-    load();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [debouncedQuery, audience, availability, selectedInterests, page, reloadNonce]);
+  useEffect(() => {
+    const controller = new AbortController();
+    loadUsers(controller.signal);
+    return () => controller.abort();
+  }, [loadUsers]);
 
-  const toggleInterest = useCallback((tag: InterestTag) => {
-    setSelectedInterests((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
-    );
+  const connectionLookup = useMemo(() => {
+    const map = new Map<string, ConnectionRecord>();
+    for (const c of connections) {
+      map.set(c.user.id, c);
+    }
+    return map;
+  }, [connections]);
+
+  const visibleItems = useMemo(
+    () => result.items.filter((u) => !blockedUserIds.includes(u.id)),
+    [blockedUserIds, result.items]
+  );
+
+  const toggleInterest = (tag: string) => {
     setPage(1);
-  }, []);
+    setSelectedInterests((prev) =>
+      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag]
+    );
+  };
 
-  const hasActiveFilters =
-    Boolean(searchInput.trim()) ||
-    audience !== 'all' ||
-    availability !== 'all' ||
-    selectedInterests.length > 0;
-
-  const handleResetFilters = useCallback(() => {
+  const resetFilters = () => {
     setSearchInput('');
     setDebouncedQuery('');
     setAudience('all');
     setAvailability('all');
     setSelectedInterests([]);
     setPage(1);
-  }, []);
-
-  const handleRequestClick = async (user: UserProfile) => {
-    setBusyUserId(user.id);
-    try {
-      await onRequestConnection(user);
-    } finally {
-      setBusyUserId(null);
-    }
   };
 
-  const handleAcceptClick = async (userId: string, connectionId: string) => {
-    setBusyUserId(userId);
-    try {
-      await onAcceptConnection(connectionId);
-    } finally {
-      setBusyUserId(null);
+  const hasActiveFilters =
+    Boolean(debouncedQuery) ||
+    audience !== 'all' ||
+    availability !== 'all' ||
+    selectedInterests.length > 0;
+
+  const resolveState = (
+    user: DiscoverUserProfile
+  ): { status: DiscoverConnectionState; connectionId?: string } => {
+    const live = connectionLookup.get(user.id);
+    if (live) {
+      return { status: live.status, connectionId: live.id };
     }
+    return {
+      status: user.connectionStatus ?? 'none',
+      connectionId: user.connectionId,
+    };
   };
 
-  const visibleUsers = users.filter((u) => !blockedUserIds.includes(u.id));
-  const rangeStart = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
-  const rangeEnd = Math.min(page * PAGE_SIZE, total);
+  const renderConnectionAction = (user: DiscoverUserProfile) => {
+    const { status, connectionId } = resolveState(user);
+    const busy = pendingActionUserId === user.id;
+
+    if (status === 'accepted') {
+      return (
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={busy}
+          leftIcon={<MessageSquare className="w-3.5 h-3.5" />}
+          onClick={async () => {
+            setPendingActionUserId(user.id);
+            try {
+              await onOpenChat(user);
+            } finally {
+              setPendingActionUserId(null);
+            }
+          }}
+        >
+          Message
+        </Button>
+      );
+    }
+
+    if (status === 'pending_incoming' && connectionId) {
+      return (
+        <Button
+          size="sm"
+          loading={busy}
+          leftIcon={<CheckCircle2 className="w-3.5 h-3.5" />}
+          onClick={async () => {
+            setPendingActionUserId(user.id);
+            try {
+              await onAcceptConnection(connectionId);
+            } finally {
+              setPendingActionUserId(null);
+            }
+          }}
+        >
+          Accept
+        </Button>
+      );
+    }
+
+    if (status === 'pending_outgoing') {
+      return (
+        <Button size="sm" variant="ghost" disabled leftIcon={<Clock className="w-3.5 h-3.5" />}>
+          Requested
+        </Button>
+      );
+    }
+
+    return (
+      <Button
+        size="sm"
+        loading={busy}
+        leftIcon={<UserPlus className="w-3.5 h-3.5" />}
+        onClick={async () => {
+          setPendingActionUserId(user.id);
+          try {
+            await onRequestConnection(user);
+          } finally {
+            setPendingActionUserId(null);
+          }
+        }}
+      >
+        Connect
+      </Button>
+    );
+  };
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-white/[0.07]">
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
         <div>
-          <p className="text-xs font-medium text-[#36B9E9] mb-1 inline-flex items-center gap-1.5">
-            <Compass className="h-3.5 w-3.5" />
-            Community Directory
-          </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight">
-            Discover People
+          <p className="text-xs font-medium text-[var(--text-muted)]">Directory</p>
+          <h1 className="text-2xl font-bold text-[var(--text-primary)] mt-1">
+            Discover peers
           </h1>
-          <p className="text-sm text-[#9299AC] mt-1">
-            Search verified students, working professionals, entrepreneurs, and mentors by skills, interests, and availability.
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
+            Search verified students, founders, engineers, and mentors by skills or shared interests.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          {liveOnlineCount !== null && (
-            <span className="text-xs text-[#9299AC] tabular-nums hidden md:inline">
-              {liveOnlineCount} online
+        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)]">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+              {liveOnlineCount ?? '—'}
             </span>
-          )}
-          <Button variant="outline" size="sm" onClick={onOpenConnectLobby}>
-            <Sparkles className="h-3.5 w-3.5 text-[#7667F7]" />
-            Live Connect Lobby
+            live
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={<Radio className="w-3.5 h-3.5" />}
+            onClick={onOpenConnectLobby}
+          >
+            Connect Live
           </Button>
         </div>
       </div>
 
-      {/* Search & Filters */}
-      <Card className="p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row gap-3">
-          {/* Search Input */}
+      {/* Unified Filter Bar */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 space-y-3">
+        <div className="flex flex-col md:flex-row gap-2.5">
           <div className="relative flex-1">
-            <Search className="h-4 w-4 text-[#9299AC] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search by name, role, skills, or interests..."
-              aria-label="Search Studable members"
-              className="w-full h-11 pl-10 pr-10 rounded-xl bg-[#0B0D14] border border-white/10 text-sm text-[#F5F6FA] placeholder:text-[#9299AC]/60 focus:outline-none focus:border-[#7667F7]"
+              placeholder="Search name, role, skill, or topic..."
+              className="w-full h-9 pl-9 pr-8 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
             />
             {searchInput && (
               <button
                 type="button"
-                onClick={() => {
-                  setSearchInput('');
-                  setDebouncedQuery('');
-                  setPage(1);
-                }}
                 aria-label="Clear search"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9299AC] hover:text-[#F5F6FA] cursor-pointer"
+                onClick={() => setSearchInput('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* Audience Filter */}
-          <div
-            className="inline-flex p-1 rounded-xl bg-[#0B0D14] border border-white/[0.08] shrink-0"
-            role="group"
-            aria-label="Filter by role"
-          >
+          {/* Audience Segmented Control */}
+          <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-0.5 shrink-0">
             {(
               [
-                { id: 'all', label: 'All Members' },
+                { id: 'all', label: 'All' },
                 { id: 'students', label: 'Students' },
                 { id: 'professionals', label: 'Professionals' },
-              ] as const
+              ] as { id: DiscoverAudienceFilter; label: string }[]
             ).map((opt) => (
               <button
                 key={opt.id}
@@ -248,10 +308,10 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                   setAudience(opt.id);
                   setPage(1);
                 }}
-                className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition ${
+                className={`px-3 h-8 rounded-md text-xs font-medium cursor-pointer ${
                   audience === opt.id
-                    ? 'bg-[#7667F7] text-[#F5F6FA]'
-                    : 'text-[#9299AC] hover:text-[#F5F6FA]'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {opt.label}
@@ -259,310 +319,223 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             ))}
           </div>
 
-          {/* Availability Filter */}
-          <div
-            className="inline-flex p-1 rounded-xl bg-[#0B0D14] border border-white/[0.08] shrink-0"
-            role="group"
-            aria-label="Filter by availability"
+          <select
+            aria-label="Availability filter"
+            value={availability}
+            onChange={(e) => {
+              setAvailability(e.target.value as DiscoverAvailabilityFilter);
+              setPage(1);
+            }}
+            className="h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
           >
-            {(
-              [
-                { id: 'all', label: 'Any Status' },
-                { id: 'online', label: 'Online' },
-                { id: 'available', label: 'Available' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  setAvailability(opt.id);
-                  setPage(1);
-                }}
-                className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition ${
-                  availability === opt.id
-                    ? 'bg-[#30C48D]/20 text-[#30C48D] border border-[#30C48D]/35'
-                    : 'text-[#9299AC] hover:text-[#F5F6FA] border border-transparent'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+            <option value="all">Any availability</option>
+            <option value="online">Online now</option>
+            <option value="available">Available to connect</option>
+          </select>
         </div>
 
-        {/* Interests Filter Chips */}
-        <div className="space-y-2 pt-1 border-t border-white/[0.06]">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[#9299AC]">
-              Filter by Interests
+        {/* Interests strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-[var(--border-subtle)]">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedInterests([]);
+              setPage(1);
+            }}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap border cursor-pointer ${
+              selectedInterests.length === 0
+                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
+                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            All topics
+          </button>
+          {INTEREST_OPTIONS.map((tag) => {
+            const active = selectedInterests.includes(tag);
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => toggleInterest(tag)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap border cursor-pointer ${
+                  active
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {tag}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Results Area */}
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="h-44 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 animate-pulse space-y-3"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-[var(--bg-subtle)]" />
+                <div className="space-y-2 flex-1">
+                  <div className="h-3.5 w-32 rounded bg-[var(--bg-subtle)]" />
+                  <div className="h-3 w-48 rounded bg-[var(--bg-subtle)]" />
+                </div>
+              </div>
+              <div className="h-3 w-full rounded bg-[var(--bg-subtle)]" />
+              <div className="h-3 w-2/3 rounded bg-[var(--bg-subtle)]" />
+            </div>
+          ))}
+        </div>
+      ) : error ? (
+        <StateView
+          kind="error"
+          title="Could not load directory"
+          description={error}
+          actionLabel="Try again"
+          onAction={() => loadUsers()}
+        />
+      ) : visibleItems.length === 0 ? (
+        <StateView
+          kind="no_users"
+          title={hasActiveFilters ? 'No peers match those filters' : 'No registered peers visible right now'}
+          description={
+            hasActiveFilters
+              ? 'Try widening your search keywords or clearing a topic filter.'
+              : 'Be the first to join Connect Live right now or check back as new members register.'
+          }
+          actionLabel={hasActiveFilters ? 'Reset filters' : 'Open Connect Live'}
+          onAction={hasActiveFilters ? resetFilters : onOpenConnectLobby}
+        />
+      ) : (
+        <>
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+            <span>
+              Showing <strong className="text-[var(--text-primary)] tabular-nums">{visibleItems.length}</strong> of{' '}
+              <strong className="text-[var(--text-primary)] tabular-nums">{result.total}</strong> members
             </span>
             {hasActiveFilters && (
               <button
                 type="button"
-                onClick={handleResetFilters}
-                className="text-xs text-[#36B9E9] hover:underline cursor-pointer"
+                onClick={resetFilters}
+                className="text-[var(--accent)] hover:underline cursor-pointer"
               >
-                Reset Filters
+                Reset filters
               </button>
             )}
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {INTEREST_OPTIONS.map((tag) => {
-              const selected = selectedInterests.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleInterest(tag)}
-                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
-                    selected
-                      ? 'bg-[#7667F7]/20 border-[#7667F7] text-[#F5F6FA]'
-                      : 'bg-[#111522] border-white/[0.07] text-[#9299AC] hover:text-[#F5F6FA]'
-                  }`}
-                >
-                  {tag}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </Card>
 
-      {/* Results Area */}
-      {loading ? (
-        <div className="py-8">
-          <StateView
-            kind="loading"
-            title="Discovering Studable members..."
-            description="Fetching profiles, skills, and live privacy-respected availability."
-          />
-        </div>
-      ) : error ? (
-        <div className="py-8">
-          <StateView
-            kind="error"
-            title="Could not load directory"
-            description={error}
-            actionLabel="Retry"
-            onAction={() => setReloadNonce((n) => n + 1)}
-          />
-        </div>
-      ) : visibleUsers.length === 0 ? (
-        <div className="py-8">
-          <StateView
-            kind="no_users"
-            title="No matching members found"
-            description={
-              hasActiveFilters
-                ? 'No profiles matched your current search or filters. Try adjusting your search terms or clearing filters.'
-                : 'No additional members are visible right now. Invite peers or try the Live Connect Lobby.'
-            }
-            actionLabel={hasActiveFilters ? 'Reset Filters' : 'Open Connect Lobby'}
-            onAction={hasActiveFilters ? handleResetFilters : onOpenConnectLobby}
-          />
-        </div>
-      ) : (
-        <>
-          <div className="flex items-center justify-between text-xs text-[#9299AC] tabular-nums">
-            <span>
-              Showing {rangeStart}–{rangeEnd} of {total}{' '}
-              {total === 1 ? 'member' : 'members'}
-            </span>
-            {totalPages > 1 && (
-              <span>
-                Page {page} of {totalPages}
-              </span>
-            )}
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-4">
-            {visibleUsers.map((user) => {
-              const liveConn = connections.find((c) => c.user.id === user.id);
-              const connStatus = liveConn?.status ?? user.connectionStatus ?? 'none';
-              const connId = liveConn?.id ?? user.connectionId;
-              const isVisibleOnline =
-                Boolean(user.presenceStatus) && user.presenceStatus !== 'OFFLINE';
-              const isAvailable = user.presenceStatus === 'AVAILABLE';
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {visibleItems.map((user) => {
+              const isOnline =
+                user.presenceStatus === 'ONLINE' ||
+                user.presenceStatus === 'AVAILABLE' ||
+                user.presenceStatus === 'MATCHING';
+              const combinedTags = [
+                ...(user.skills || []).slice(0, 3),
+                ...(user.interests || []).slice(0, 2),
+              ].slice(0, 4);
 
               return (
-                <Card
+                <article
                   key={user.id}
-                  className="flex flex-col justify-between gap-4 p-5"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 flex flex-col justify-between gap-4 hover:border-[var(--border-strong)] transition-colors"
                 >
                   <div className="space-y-3">
-                    {/* Profile Card Header */}
                     <div className="flex items-start justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => onViewProfile(user)}
-                        className="flex items-start gap-3.5 min-w-0 text-left cursor-pointer group"
-                      >
+                      <div className="flex items-center gap-3 min-w-0">
                         <Avatar
                           name={user.displayName}
                           src={user.avatarUrl}
                           size="md"
-                          online={isVisibleOnline ? true : undefined}
+                          online={isOnline}
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <h2 className="text-sm font-semibold text-[#F5F6FA] group-hover:text-[#7667F7] transition-colors truncate">
+                            <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
                               {user.displayName}
-                            </h2>
+                            </h3>
                             {user.isVerified && (
                               <CheckCircle2
-                                className="h-3.5 w-3.5 text-[#30C48D] shrink-0"
-                                aria-label="Verified profile"
+                                className="w-3.5 h-3.5 text-[var(--accent)] shrink-0"
+                                aria-label="Verified member"
                               />
                             )}
                           </div>
-                          <p className="text-xs text-[#9299AC] truncate mt-0.5">
-                            {user.category}
-                            {user.headline ? ` · ${user.headline}` : ''}
+                          <p className="text-xs text-[var(--text-secondary)] truncate">
+                            {user.headline || user.category}
                           </p>
                         </div>
-                      </button>
+                      </div>
 
-                      {isVisibleOnline && (
-                        <span
-                          className={`text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${
-                            isAvailable
-                              ? 'bg-[#30C48D]/15 border-[#30C48D]/30 text-[#30C48D]'
-                              : 'bg-[#36B9E9]/15 border-[#36B9E9]/30 text-[#36B9E9]'
-                          }`}
-                        >
-                          {isAvailable ? 'Available' : 'Online'}
-                        </span>
-                      )}
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0">
+                        {user.category}
+                      </span>
                     </div>
 
-                    {/* Bio */}
-                    <p className="text-xs text-[#C7CCD9] leading-relaxed line-clamp-2 min-h-[2.25rem]">
-                      {user.bio?.trim()
-                        ? user.bio
-                        : 'Open to meaningful conversations and collaboration on Studable.'}
-                    </p>
+                    {user.bio && (
+                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-2">
+                        {user.bio}
+                      </p>
+                    )}
 
-                    {/* Skills & Interests */}
-                    <div className="space-y-2">
-                      {user.skills && user.skills.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {user.skills.slice(0, 4).map((skill) => (
-                            <span
-                              key={skill}
-                              className="px-2 py-0.5 rounded-md bg-[#111522] border border-white/[0.08] text-[11px] text-[#F5F6FA]"
-                            >
-                              {skill}
-                            </span>
-                          ))}
-                          {user.skills.length > 4 && (
-                            <span className="px-1.5 py-0.5 text-[11px] text-[#9299AC]">
-                              +{user.skills.length - 4} more
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {user.interests && user.interests.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {user.interests.slice(0, 4).map((interest) => (
-                            <span
-                              key={interest}
-                              className="px-2 py-0.5 rounded-md bg-[#7667F7]/12 border border-[#7667F7]/25 text-[11px] text-[#B7B0FB]"
-                            >
-                              {interest}
-                            </span>
-                          ))}
-                          {user.interests.length > 4 && (
-                            <span className="px-1.5 py-0.5 text-[11px] text-[#9299AC]">
-                              +{user.interests.length - 4}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                    {combinedTags.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {combinedTags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 rounded text-[11px] font-medium bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Card Actions */}
-                  <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06] flex-wrap">
-                    <span className="text-xs text-[#9299AC] tabular-nums">
-                      {user.connectionCount}{' '}
-                      {user.connectionCount === 1 ? 'connection' : 'connections'}
-                    </span>
-
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onViewProfile(user)}
-                      >
-                        View Profile
-                      </Button>
-
-                      {connStatus === 'accepted' ? (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => onOpenChat(user)}
-                        >
-                          <MessageSquare className="h-3.5 w-3.5" />
-                          Message
-                        </Button>
-                      ) : connStatus === 'pending_outgoing' ? (
-                        <Button size="sm" variant="outline" disabled>
-                          <Clock className="h-3.5 w-3.5" />
-                          Pending
-                        </Button>
-                      ) : connStatus === 'pending_incoming' && connId ? (
-                        <Button
-                          size="sm"
-                          loading={busyUserId === user.id}
-                          onClick={() => handleAcceptClick(user.id, connId)}
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                          Accept
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          loading={busyUserId === user.id}
-                          onClick={() => handleRequestClick(user)}
-                        >
-                          <UserPlus className="h-3.5 w-3.5" />
-                          Request Connection
-                        </Button>
-                      )}
-                    </div>
+                  <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onViewProfile(user)}
+                    >
+                      View Profile
+                    </Button>
+                    {renderConnectionAction(user)}
                   </div>
-                </Card>
+                </article>
               );
             })}
           </div>
 
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between pt-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!hasPrev || loading}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                <ChevronLeft className="h-4 w-4" />
-                Previous
-              </Button>
-              <span className="text-xs text-[#9299AC] tabular-nums">
-                Page {page} of {totalPages}
+          {result.totalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+              <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                Page {result.page} of {result.totalPages}
               </span>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!hasNext || loading}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Next
-                <ChevronRight className="h-4 w-4" />
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!result.hasPrev}
+                  leftIcon={<ChevronLeft className="w-3.5 h-3.5" />}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!result.hasNext}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </Button>
+              </div>
             </div>
           )}
         </>

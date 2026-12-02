@@ -1,19 +1,21 @@
-
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Ban,
+  Check,
+  CheckCheck,
   Flag,
-  Mic,
   PhoneOff,
+  Radio,
+  RotateCcw,
   Send,
-  SkipForward,
+  UserCheck,
   UserPlus,
-  Video,
 } from 'lucide-react';
-import { ChatMessage, UserProfile } from '../types/domain';
 import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { formatMessageTimestamp } from '../services/messagingService';
+import type { ChatMessage, UserProfile } from '../types/domain';
 
 interface ChatPageProps {
   peer: UserProfile;
@@ -25,16 +27,23 @@ interface ChatPageProps {
   isConnectionPending: boolean;
   isTyping?: boolean;
   conversationEnded?: boolean;
-  onSendMessage: (peerId: string, content: string) => void;
-  onRetryMessage?: (msg: ChatMessage) => void;
+  onSendMessage: (peerId: string, content: string, clientMessageId?: string) => void;
+  onRetryMessage?: (failedMessage: ChatMessage) => void;
   onTypingChange?: (isTyping: boolean) => void;
-  onRequestConnection: (peer: UserProfile) => void;
+  onRequestConnection: () => void;
   onBlockUser: (peer: UserProfile) => void;
   onReportUser: (peer: UserProfile, reason: string, details: string) => void;
   onViewPeerProfile: (peer: UserProfile) => void;
   onSkipToLobby: () => void;
-  onEndConversation?: (peer: UserProfile) => void;
+  onEndConversation: () => void;
 }
+
+const REPORT_REASONS = [
+  'Harassment or disrespectful behavior',
+  'Spam or unsolicited promotion',
+  'Inappropriate or unsafe content',
+  'Impersonation or misleading profile',
+];
 
 export const ChatPage: React.FC<ChatPageProps> = ({
   peer,
@@ -57,328 +66,296 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   onEndConversation,
 }) => {
   const [draft, setDraft] = useState('');
-  const [ended, setEnded] = useState(conversationEnded);
-
   const [reportOpen, setReportOpen] = useState(false);
-  const [reportReason, setReportReason] = useState('Inappropriate behavior');
-  const [reportDetails, setReportDetails] = useState('');
-  const [reportSubmitted, setReportSubmitted] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
+  const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
+  const [reportDetails, setReportDetails] = useState('');
 
-  const endOfMessagesRef = useRef<HTMLDivElement>(null);
-  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isCurrentlyTypingRef = useRef(false);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingActiveRef = useRef(false);
 
   useEffect(() => {
-    setEnded(conversationEnded);
-    setReportSubmitted(false);
-  }, [peer.id, conversationId, conversationEnded]);
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [initialMessages.length, isTyping, conversationId]);
 
   useEffect(() => {
     return () => {
-      if (typingTimeoutRef.current) {
-        clearTimeout(typingTimeoutRef.current);
-      }
-      if (isCurrentlyTypingRef.current) {
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      if (typingActiveRef.current) {
         onTypingChange?.(false);
-        isCurrentlyTypingRef.current = false;
       }
     };
   }, [conversationId, onTypingChange]);
 
-  useEffect(() => {
-    endOfMessagesRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [initialMessages.length, isTyping]);
-
   const handleDraftChange = (val: string) => {
     setDraft(val);
-    if (!onTypingChange || ended) return;
+    if (!onTypingChange || conversationEnded) return;
 
-    if (val.trim().length > 0) {
-      if (!isCurrentlyTypingRef.current) {
-        isCurrentlyTypingRef.current = true;
-        onTypingChange(true);
-      }
-      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-      typingTimeoutRef.current = setTimeout(() => {
-        if (isCurrentlyTypingRef.current) {
-          isCurrentlyTypingRef.current = false;
-          onTypingChange(false);
-        }
-      }, 1500);
-    } else if (isCurrentlyTypingRef.current) {
-      isCurrentlyTypingRef.current = false;
-      onTypingChange(false);
+    if (val.trim().length > 0 && !typingActiveRef.current) {
+      typingActiveRef.current = true;
+      onTypingChange(true);
     }
+
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = setTimeout(() => {
+      if (typingActiveRef.current) {
+        typingActiveRef.current = false;
+        onTypingChange(false);
+      }
+    }, 1800);
   };
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.trim() || ended) return;
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
-    }
-    if (isCurrentlyTypingRef.current) {
-      isCurrentlyTypingRef.current = false;
+    const content = draft.trim();
+    if (!content || conversationEnded) return;
+
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    if (typingActiveRef.current) {
+      typingActiveRef.current = false;
       onTypingChange?.(false);
     }
-    onSendMessage(peer.id, draft.trim());
+
     setDraft('');
+    onSendMessage(peer.id, content);
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-7.5rem)] lg:h-[calc(100vh-4rem)] rounded-2xl bg-[#111522] border border-white/[0.08] overflow-hidden">
-      {/* Conversation Header */}
-      <div className="px-4 sm:px-6 py-3.5 border-b border-white/[0.07] bg-[#171B29]/75 flex flex-wrap items-center justify-between gap-3">
+    <div className="h-[calc(100vh-7.5rem)] lg:h-[calc(100vh-4rem)] flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-xs)] overflow-hidden">
+      {/* Slim Header */}
+      <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-surface)]">
         <button
           type="button"
           onClick={() => onViewPeerProfile(peer)}
-          className="flex items-center gap-3 cursor-pointer group text-left min-w-0"
+          className="flex items-center gap-3 min-w-0 text-left hover:opacity-85 cursor-pointer"
         >
           <Avatar
             name={peer.displayName}
             src={peer.avatarUrl}
             size="md"
-            online={!ended}
+            online={!conversationEnded}
           />
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm font-semibold group-hover:text-[#36B9E9] transition truncate">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)] truncate">
                 {peer.displayName}
               </h2>
-              <span className="text-xs text-[#9299AC] whitespace-nowrap">
-                · {peer.category}
+              <span className="hidden sm:inline px-2 py-0.5 rounded text-[11px] font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                {topic}
               </span>
             </div>
-            <p className="text-xs text-[#9299AC] truncate">
-              {ended ? 'Conversation ended' : topic}
+            <p className="text-xs text-[var(--text-secondary)] truncate">
+              {peer.headline || peer.category}
             </p>
           </div>
         </button>
 
-        {/* Actions + Non-MVP Audio/Video Future Preview */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            title="Text chat only in MVP. Audio and video calls are planned for a future release."
-            className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.06] text-[11px] text-[#9299AC] select-none"
-          >
-            <Mic className="h-3.5 w-3.5 opacity-45" />
-            <Video className="h-3.5 w-3.5 opacity-45" />
-            <span>A/V Future</span>
-          </div>
-
-          {!isConnected && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {isConnected ? (
+            <span className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg text-xs font-medium bg-[var(--success-soft)] text-[var(--success)] border border-[var(--success-border)]">
+              <UserCheck className="w-3.5 h-3.5" />
+              Connected
+            </span>
+          ) : isConnectionPending ? (
+            <Button size="sm" variant="ghost" disabled>
+              Request Pending
+            </Button>
+          ) : (
             <Button
               size="sm"
-              variant={isConnectionPending ? 'secondary' : 'outline'}
-              disabled={isConnectionPending}
-              onClick={() => onRequestConnection(peer)}
+              variant="outline"
+              leftIcon={<UserPlus className="w-3.5 h-3.5" />}
+              onClick={onRequestConnection}
             >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>
-                {isConnectionPending ? 'Request Pending' : 'Request Connection'}
-              </span>
+              Connect
             </Button>
           )}
 
-          <Button size="sm" variant="ghost" onClick={onSkipToLobby}>
-            <SkipForward className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Skip &amp; Find Another</span>
-          </Button>
-
           <Button
             size="sm"
             variant="ghost"
-            aria-label="Report user"
+            leftIcon={<Radio className="w-3.5 h-3.5" />}
+            onClick={onSkipToLobby}
+          >
+            Next
+          </Button>
+
+          <button
+            type="button"
+            title="Report peer"
+            aria-label="Report peer"
             onClick={() => setReportOpen(true)}
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
           >
-            <Flag className="h-3.5 w-3.5 text-[#F16C79]" />
-            <span className="hidden xl:inline text-[#F16C79]">Report</span>
-          </Button>
+            <Flag className="w-4 h-4" />
+          </button>
 
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label="Block user"
+          <button
+            type="button"
+            title="Block peer"
+            aria-label="Block peer"
             onClick={() => setBlockOpen(true)}
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
           >
-            <Ban className="h-3.5 w-3.5 text-[#F16C79]" />
-            <span className="hidden xl:inline text-[#F16C79]">Block</span>
-          </Button>
+            <Ban className="w-4 h-4" />
+          </button>
 
-          {!ended && (
+          {!conversationEnded && (
             <Button
               size="sm"
               variant="danger"
-              onClick={() => {
-                setEnded(true);
-                onEndConversation?.(peer);
-              }}
+              leftIcon={<PhoneOff className="w-3.5 h-3.5" />}
+              onClick={onEndConversation}
             >
-              <PhoneOff className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">End Conversation</span>
+              End
             </Button>
           )}
         </div>
       </div>
 
-      {/* Message Area */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-        <div className="text-center my-1">
-          <span className="text-xs text-[#9299AC]">
-            Text conversation started · Respectful dialogue guidelines apply
+      {/* Messages Area */}
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-3 bg-[var(--bg-canvas)]/50">
+        <div className="text-center pb-3">
+          <span className="inline-block px-3 py-1 rounded-md text-xs bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+            Topic: <strong className="text-[var(--text-primary)]">{topic}</strong>
           </span>
         </div>
 
-        {initialMessages.map((msg) => {
-          const isSelf = msg.senderId === currentUserId;
-          return (
-            <div
-              key={msg.id}
-              className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
-            >
+        {initialMessages.length === 0 ? (
+          <div className="py-12 text-center text-xs text-[var(--text-muted)]">
+            Say hello to start your conversation with {peer.displayName}.
+          </div>
+        ) : (
+          initialMessages.map((msg) => {
+            const isSelf = msg.senderId === currentUserId;
+            return (
               <div
-                className={`max-w-[82%] sm:max-w-[68%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${isSelf
-                    ? 'bg-[#7667F7] text-[#F5F6FA] rounded-br-sm'
-                    : 'bg-[#171B29] border border-white/[0.07] text-[#F5F6FA] rounded-bl-sm'
-                  }`}
+                key={msg.id}
+                className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
               >
-                {msg.content}
-              </div>
-              <span className="font-mono text-[11px] text-[#9299AC] mt-1 px-1 tabular-nums flex items-center gap-1.5">
-                <span>{msg.createdAt}</span>
-                {isSelf && msg.status === 'sending' && (
-                  <span className="text-[#9299AC]">· Sending…</span>
-                )}
-                {isSelf && msg.status === 'sent' && (
-                  <span className="text-[#9299AC]">· Sent</span>
-                )}
-                {isSelf && msg.status === 'delivered' && (
-                  <span className="text-[#36B9E9]">· Delivered</span>
-                )}
-                {isSelf && msg.status === 'read' && (
-                  <span className="text-[#30C48D]">· Read</span>
-                )}
-                {isSelf && msg.status === 'failed' && (
-                  <button
-                    type="button"
-                    onClick={() => onRetryMessage?.(msg)}
-                    className="text-[#F16C79] underline hover:opacity-80 cursor-pointer"
-                  >
-                    · Failed (Retry)
-                  </button>
-                )}
-              </span>
-            </div>
-          );
-        })}
+                <div
+                  className={`max-w-[78%] sm:max-w-[68%] px-3.5 py-2.5 text-sm leading-relaxed break-words ${
+                    isSelf
+                      ? 'bg-[var(--accent)] text-white rounded-2xl rounded-br-sm'
+                      : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] rounded-2xl rounded-bl-sm'
+                  }`}
+                >
+                  {msg.content}
+                </div>
 
-        {isTyping && !ended && (
-          <div className="text-xs text-[#9299AC] italic px-1">
+                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] px-1">
+                  <span className="tabular-nums">{formatMessageTimestamp(msg.createdAt)}</span>
+                  {isSelf && msg.status === 'read' && (
+                    <CheckCheck className="w-3 h-3 text-[var(--accent)]" aria-label="Read" />
+                  )}
+                  {isSelf && msg.status === 'delivered' && (
+                    <CheckCheck className="w-3 h-3" aria-label="Delivered" />
+                  )}
+                  {isSelf && (msg.status === 'sent' || msg.status === 'sending') && (
+                    <Check className="w-3 h-3" aria-label="Sent" />
+                  )}
+                  {isSelf && msg.status === 'failed' && onRetryMessage && (
+                    <button
+                      type="button"
+                      onClick={() => onRetryMessage(msg)}
+                      className="inline-flex items-center gap-1 text-[var(--danger)] hover:underline cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Retry
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+
+        {isTyping && !conversationEnded && (
+          <div className="text-xs text-[var(--text-muted)] italic px-1">
             {peer.displayName} is typing...
           </div>
         )}
 
-        {reportSubmitted && (
-          <div className="p-3.5 rounded-xl bg-[#30C48D]/10 border border-[#30C48D]/30 text-xs text-[#30C48D] text-center max-w-md mx-auto">
-            Report submitted to our moderation team. Thank you for helping keep
-            Studable safe.
-          </div>
-        )}
-
-        {ended && (
-          <div className="p-6 rounded-2xl bg-[#171B29] border border-white/[0.08] text-center space-y-3 max-w-md mx-auto my-6">
-            <h3 className="text-base font-semibold">Conversation Ended</h3>
-            <p className="text-xs text-[#9299AC] leading-relaxed">
-              You can request a connection if you&apos;d like to stay in touch, or
-              head back to discover someone new.
-            </p>
-            <div className="flex flex-wrap justify-center gap-2.5 pt-1">
-              <Button size="sm" onClick={onSkipToLobby}>
-                Find Another Match
-              </Button>
-              {!isConnected && !isConnectionPending && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onRequestConnection(peer)}
-                >
-                  Request Connection
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
-        <div ref={endOfMessagesRef} />
+        <div ref={bottomRef} />
       </div>
 
-      {/* Composer */}
-      <form
-        onSubmit={handleSend}
-        className="p-3 sm:p-4 border-t border-white/[0.07] bg-[#171B29]/50 flex items-center gap-2.5"
-      >
-        <input
-          value={draft}
-          disabled={ended}
-          onChange={(e) => handleDraftChange(e.target.value)}
-          placeholder={
-            ended
-              ? 'This conversation has ended'
-              : 'Write a thoughtful message...'
-          }
-          aria-label="Message input"
-          className="flex-1 h-11 px-4 rounded-xl bg-[#0B0D14] border border-white/10 text-sm text-[#F5F6FA] focus:outline-none focus:border-[#7667F7] disabled:opacity-50"
-        />
-        <Button type="submit" disabled={ended || !draft.trim()} className="h-11">
-          <Send className="h-4 w-4" />
-          <span className="hidden sm:inline">Send</span>
-        </Button>
-      </form>
+      {/* Footer Composer / Ended Banner */}
+      {conversationEnded ? (
+        <div className="px-4 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs text-[var(--text-secondary)]">
+            This conversation has ended. Connect with {peer.displayName} or return to Connect Live.
+          </p>
+          <div className="flex items-center gap-2">
+            {!isConnected && !isConnectionPending && (
+              <Button size="sm" variant="outline" onClick={onRequestConnection}>
+                Request Connection
+              </Button>
+            )}
+            <Button size="sm" onClick={onSkipToLobby}>
+              Find Someone New
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center gap-2.5"
+        >
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => handleDraftChange(e.target.value)}
+            placeholder={`Message ${peer.displayName}...`}
+            className="flex-1 h-10 px-3.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+          />
+          <Button
+            type="submit"
+            disabled={!draft.trim()}
+            leftIcon={<Send className="w-3.5 h-3.5" />}
+          >
+            Send
+          </Button>
+        </form>
+      )}
 
       {/* Report Modal */}
       <Modal
         open={reportOpen}
         onClose={() => setReportOpen(false)}
         title={`Report ${peer.displayName}`}
-        description="Reports are reviewed confidentially by our moderation team."
+        description="Reports go directly to Studable moderation review."
       >
         <div className="space-y-4">
           <div>
-            <label
-              htmlFor="report-reason"
-              className="block text-xs font-medium text-[#9299AC] mb-1.5"
-            >
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
               Reason
             </label>
             <select
-              id="report-reason"
               value={reportReason}
               onChange={(e) => setReportReason(e.target.value)}
-              className="w-full h-11 px-3 rounded-xl bg-[#0B0D14] border border-white/10 text-sm text-[#F5F6FA]"
+              className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
             >
-              <option>Inappropriate behavior</option>
-              <option>Spam or unsolicited promotion</option>
-              <option>Harassment or disrespectful conduct</option>
-              <option>Impersonation</option>
+              {REPORT_REASONS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
             </select>
           </div>
           <div>
-            <label
-              htmlFor="report-details"
-              className="block text-xs font-medium text-[#9299AC] mb-1.5"
-            >
-              Additional Context (Optional)
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+              Details (optional)
             </label>
             <textarea
-              id="report-details"
               rows={3}
               value={reportDetails}
               onChange={(e) => setReportDetails(e.target.value)}
-              placeholder="Briefly describe what happened..."
-              className="w-full p-3 rounded-xl bg-[#0B0D14] border border-white/10 text-sm text-[#F5F6FA] resize-none"
+              placeholder="Share brief context for safety reviewers..."
+              className="w-full px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
             />
           </div>
-          <div className="flex justify-end gap-2.5">
+          <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setReportOpen(false)}>
               Cancel
             </Button>
@@ -386,9 +363,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               variant="danger"
               onClick={() => {
                 onReportUser(peer, reportReason, reportDetails);
-                setReportSubmitted(true);
+                setReportDetails('');
                 setReportOpen(false);
-                setEnded(true);
               }}
             >
               Submit Report
@@ -402,9 +378,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         open={blockOpen}
         onClose={() => setBlockOpen(false)}
         title={`Block ${peer.displayName}?`}
-        description="They will no longer be able to match with or message you."
+        description="This immediately ends the chat and prevents future matching or messages."
       >
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setBlockOpen(false)}>
             Cancel
           </Button>
@@ -412,11 +388,10 @@ export const ChatPage: React.FC<ChatPageProps> = ({
             variant="danger"
             onClick={() => {
               setBlockOpen(false);
-              setEnded(true);
               onBlockUser(peer);
             }}
           >
-            Confirm Block
+            Block User
           </Button>
         </div>
       </Modal>

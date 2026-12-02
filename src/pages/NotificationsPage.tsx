@@ -4,17 +4,32 @@ import {
   CheckCheck,
   MessageSquare,
   ShieldAlert,
+  UserCheck,
   UserPlus,
 } from 'lucide-react';
-import { AppNotification } from '../types/domain';
 import { Button } from '../components/ui/Button';
-import { Card } from '../components/ui/Card';
 import { StateView } from '../components/ui/StateView';
+import type { AppNotification } from '../types/domain';
 
 interface NotificationsPageProps {
   notifications: AppNotification[];
   onMarkAllRead: () => void;
-  onOpenNotification?: (notif: AppNotification) => void;
+  onOpenNotification: (notification: AppNotification) => void;
+}
+
+function getNotificationIcon(type: AppNotification['type']) {
+  switch (type) {
+    case 'connection_request':
+      return <UserPlus className="w-4 h-4 text-[var(--accent)]" />;
+    case 'connection_accepted':
+      return <UserCheck className="w-4 h-4 text-[var(--success)]" />;
+    case 'new_message':
+      return <MessageSquare className="w-4 h-4 text-[var(--accent)]" />;
+    case 'moderation':
+      return <ShieldAlert className="w-4 h-4 text-[var(--warning)]" />;
+    default:
+      return <Bell className="w-4 h-4 text-[var(--text-secondary)]" />;
+  }
 }
 
 export const NotificationsPage: React.FC<NotificationsPageProps> = ({
@@ -22,29 +37,29 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
   onMarkAllRead,
   onOpenNotification,
 }) => {
-  const iconFor = (type: AppNotification['type']) => {
-    if (type === 'connection_request' || type === 'connection_accepted')
-      return <UserPlus className="h-4 w-4 text-[#7667F7]" />;
-    if (type === 'new_message')
-      return <MessageSquare className="h-4 w-4 text-[#36B9E9]" />;
-    if (type === 'moderation')
-      return <ShieldAlert className="h-4 w-4 text-[#30C48D]" />;
-    return <Bell className="h-4 w-4 text-[#9299AC]" />;
-  };
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="space-y-6 max-w-3xl">
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-white/[0.07]">
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
         <div>
-          <h1 className="font-display text-2xl font-semibold">Notifications</h1>
-          <p className="text-sm text-[#9299AC] mt-1">
-            Connection requests, accepted connections, messages, and safety
-            updates.
+          <p className="text-xs font-medium text-[var(--text-muted)]">Activity</p>
+          <h1 className="text-2xl font-bold text-[var(--text-primary)] mt-1">
+            Notifications
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
+            Connection invitations, replies, and account updates.
           </p>
         </div>
-        {notifications.some((n) => !n.read) && (
-          <Button variant="outline" size="sm" onClick={onMarkAllRead}>
-            <CheckCheck className="h-4 w-4" /> Mark all read
+
+        {unreadCount > 0 && (
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={<CheckCheck className="w-3.5 h-3.5" />}
+            onClick={onMarkAllRead}
+          >
+            Mark all read ({unreadCount})
           </Button>
         )}
       </div>
@@ -53,43 +68,44 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
         <StateView
           kind="empty"
           title="All caught up"
-          description="You have no notifications right now."
+          description="New connection requests, accepted invitations, and unread message alerts will appear here."
         />
       ) : (
-        <div className="space-y-3">
-          {notifications.map((n) => (
-            <Card
-              key={n.id}
-              interactive={Boolean(n.relatedUserId)}
-              onClick={() => n.relatedUserId && onOpenNotification?.(n)}
-              className={`flex items-start justify-between gap-4 p-5 ${
-                !n.read ? 'border-[#7667F7]/40 bg-[#1A1F33]' : ''
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)] overflow-hidden">
+          {notifications.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onOpenNotification(item)}
+              className={`w-full px-4 sm:px-5 py-4 flex items-start gap-3.5 text-left hover:bg-[var(--bg-subtle)]/50 cursor-pointer ${
+                !item.read ? 'bg-[var(--accent-soft)]/35' : ''
               }`}
             >
-              <div className="flex items-start gap-3.5">
-                <div className="h-9 w-9 rounded-xl bg-white/[0.05] flex items-center justify-center shrink-0">
-                  {iconFor(n.type)}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-medium text-[#F5F6FA]">
-                      {n.title}
-                    </h3>
-                    {!n.read && (
-                      <span className="text-[11px] font-medium text-[#36B9E9]">
-                        · Unread
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-[#9299AC] mt-1 leading-relaxed">
-                    {n.description}
-                  </p>
-                </div>
+              <div className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-center shrink-0 mt-0.5">
+                {getNotificationIcon(item.type)}
               </div>
-              <span className="font-mono text-[11px] text-[#9299AC] shrink-0 tabular-nums">
-                {n.timestamp}
-              </span>
-            </Card>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                    {item.title}
+                  </p>
+                  <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                    {item.timestamp}
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                  {item.description}
+                </p>
+              </div>
+
+              {!item.read && (
+                <span
+                  className="w-2 h-2 rounded-full bg-[var(--accent)] mt-2 shrink-0"
+                  aria-label="Unread"
+                />
+              )}
+            </button>
           ))}
         </div>
       )}

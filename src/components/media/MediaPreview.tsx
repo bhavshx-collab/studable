@@ -1,309 +1,288 @@
-/**
- * Studable — MediaPreview component (Phase 11).
- *
- * Pre-queue camera & microphone check shown before joining Audio Call or
- * Video Call matching queues. Handles permission state diagnostics,
- * insecure-context checks, device-busy/unavailable errors, Retry clicks,
- * and cleans up all hardware tracks & AudioContext resources on unmount.
- */
-
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AlertCircle,
+  AlertTriangle,
   Camera,
   CheckCircle2,
   Mic,
+  MicOff,
   RefreshCw,
-  ShieldAlert,
 } from 'lucide-react';
+import { Button } from '../ui/Button';
 import type { ConversationMode } from '../../types/domain';
 import {
   classifyMediaError,
   MediaErrorDetails,
   requestUserMediaForMode,
 } from '../../utils/mediaPermissions';
-import { Button } from '../ui/Button';
 
 interface MediaPreviewProps {
   mode: ConversationMode;
-  onReady: (ready: boolean) => void;
-  onError: (err: string | null) => void;
-  onFallbackMode?: (nextMode: ConversationMode) => void;
+  onReadyChange: (ready: boolean) => void;
+  onSwitchToText?: () => void;
+  onSwitchToAudio?: () => void;
 }
 
 export const MediaPreview: React.FC<MediaPreviewProps> = ({
   mode,
-  onReady,
-  onError,
-  onFallbackMode,
+  onReadyChange,
+  onSwitchToText,
+  onSwitchToAudio,
 }) => {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const animFrameRef = useRef<number>(0);
-  const requestIdRef = useRef<number>(0);
-  const mountedRef = useRef<boolean>(true);
+  const rafRef = useRef<number | null>(null);
 
+  const [checking, setChecking] = useState(false);
+  const [ready, setReady] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
-  const [status, setStatus] = useState<'requesting' | 'granted' | 'denied'>('requesting');
+  const [previewMuted, setPreviewMuted] = useState(false);
   const [errorDetails, setErrorDetails] = useState<MediaErrorDetails | null>(null);
 
-  const onReadyRef = useRef(onReady);
-  onReadyRef.current = onReady;
-  const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
-
-  const cleanupMedia = useCallback(() => {
-    cancelAnimationFrame(animFrameRef.current);
-    animFrameRef.current = 0;
-
-    streamRef.current?.getTracks().forEach((t) => {
-      try {
-        t.stop();
-      } catch {
-        /* ignore */
-      }
-    });
-    streamRef.current = null;
-
+  const stopPreview = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-
-    if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-      audioCtxRef.current.close().catch(() => {});
-    }
-    audioCtxRef.current = null;
+    setReady(false);
     setMicLevel(0);
-  }, []);
+    onReadyChange(false);
+  }, [onReadyChange]);
 
-  const acquireMedia = useCallback(async () => {
-    const currentReqId = ++requestIdRef.current;
-    cleanupMedia();
-    setStatus('requesting');
+  const startPreview = useCallback(async () => {
+    if (mode === 'text_chat') {
+      stopPreview();
+      setErrorDetails(null);
+      onReadyChange(true);
+      return;
+    }
+
+    stopPreview();
+    setChecking(true);
     setErrorDetails(null);
-    onReadyRef.current(false);
-    onErrorRef.current(null);
 
     try {
       const stream = await requestUserMediaForMode(mode, 'user');
-
-      // Discard stream immediately if unmounted or superseded by a newer request
-      if (!mountedRef.current || requestIdRef.current !== currentReqId) {
-        stream.getTracks().forEach((t) => {
-          try {
-            t.stop();
-          } catch {
-            /* ignore */
-          }
-        });
-        return;
-      }
-
       streamRef.current = stream;
 
-      if (videoRef.current && mode === 'video_call') {
+      if (mode === 'video_call' && videoRef.current) {
         videoRef.current.srcObject = stream;
-        void videoRef.current.play().catch(() => {});
       }
 
+      // Live microphone meter
       try {
-        const AudioContextCtor =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioContextCtor) {
-          const audioCtx = new AudioContextCtor();
-          audioCtxRef.current = audioCtx;
-          if (audioCtx.state === 'suspended') {
-            void audioCtx.resume().catch(() => {});
-          }
-          const source = audioCtx.createMediaStreamSource(stream);
-          const analyser = audioCtx.createAnalyser();
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx && stream.getAudioTracks().length > 0) {
+          const ctx = new AudioCtx();
+          audioCtxRef.current = ctx;
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
           analyser.fftSize = 256;
           source.connect(analyser);
-
           const data = new Uint8Array(analyser.frequencyBinCount);
-          const tick = () => {
-            if (!mountedRef.current || requestIdRef.current !== currentReqId) return;
+
+          const sample = () => {
+            if (!streamRef.current) return;
             analyser.getByteFrequencyData(data);
-            const avg = data.reduce((a, b) => a + b, 0) / Math.max(data.length, 1);
-            setMicLevel(Math.min(100, Math.round(avg * 2.5)));
-            animFrameRef.current = requestAnimationFrame(tick);
+            let sum = 0;
+            for (let i = 0; i < data.length; i++) sum += data[i];
+            const avg = sum / data.length;
+            setMicLevel(Math.min(100, Math.round((avg / 64) * 100)));
+            rafRef.current = requestAnimationFrame(sample);
           };
-          animFrameRef.current = requestAnimationFrame(tick);
+          rafRef.current = requestAnimationFrame(sample);
         }
       } catch {
-        // Level meter optional if WebAudio unavailable
+        // Optional mic level indicator; ignore WebAudio errors
       }
 
-      setStatus('granted');
-      onReadyRef.current(true);
+      setReady(true);
+      setPreviewMuted(false);
+      onReadyChange(true);
     } catch (err) {
-      if (!mountedRef.current || requestIdRef.current !== currentReqId) return;
-      const details = await classifyMediaError(err, mode);
-      if (!mountedRef.current || requestIdRef.current !== currentReqId) return;
-      setErrorDetails(details);
-      setStatus('denied');
-      onErrorRef.current(details.message);
+      const classified = await classifyMediaError(err, mode);
+      setErrorDetails(classified);
+      setReady(false);
+      onReadyChange(false);
+    } finally {
+      setChecking(false);
     }
-  }, [cleanupMedia, mode]);
+  }, [mode, onReadyChange, stopPreview]);
 
   useEffect(() => {
-    mountedRef.current = true;
-    if (mode === 'text_chat') {
-      requestIdRef.current += 1;
-      cleanupMedia();
-      onReadyRef.current(true);
-      onErrorRef.current(null);
-      return;
-    }
-    void acquireMedia();
+    void startPreview();
     return () => {
-      mountedRef.current = false;
-      requestIdRef.current += 1;
-      cleanupMedia();
+      stopPreview();
     };
-  }, [mode, acquireMedia, cleanupMedia]);
+  }, [startPreview, stopPreview]);
+
+  const togglePreviewMute = () => {
+    if (!streamRef.current) return;
+    const nextMuted = !previewMuted;
+    streamRef.current.getAudioTracks().forEach((track) => {
+      track.enabled = !nextMuted;
+    });
+    setPreviewMuted(nextMuted);
+  };
 
   if (mode === 'text_chat') return null;
 
-  const renderErrorGuidance = () => {
-    if (!errorDetails) return null;
-    const isBlockedOrInsecure =
-      errorDetails.kind === 'blocked' || errorDetails.kind === 'insecure_context';
-
-    return (
-      <div className="rounded-xl bg-[#7F1D1D]/25 border border-[#F16C79]/35 p-3.5 text-left space-y-2.5">
-        <div className="flex items-start gap-2.5">
-          {isBlockedOrInsecure ? (
-            <ShieldAlert className="h-4 w-4 text-[#F16C79] shrink-0 mt-0.5" />
+  return (
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
+      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
+          {mode === 'video_call' ? (
+            <Camera className="w-3.5 h-3.5 text-[var(--accent)]" />
           ) : (
-            <AlertCircle className="h-4 w-4 text-[#F16C79] shrink-0 mt-0.5" />
+            <Mic className="w-3.5 h-3.5 text-[var(--accent)]" />
           )}
-          <div className="space-y-1">
-            <p className="text-xs font-semibold text-[#FEE2E2]">{errorDetails.title}</p>
-            <p className="text-xs text-[#F5B4B4] leading-relaxed">{errorDetails.message}</p>
-          </div>
+          <span>Device check</span>
         </div>
 
-        {errorDetails.guidance.length > 0 && (
-          <ul className="list-disc pl-5 space-y-1 text-[11px] text-[#E2E8F0]/85 leading-relaxed">
-            {errorDetails.guidance.map((step, idx) => (
-              <li key={idx}>{step}</li>
+        <div className="flex items-center gap-2 text-xs">
+          {checking && (
+            <span className="text-[var(--text-muted)]">Requesting permission...</span>
+          )}
+          {!checking && ready && (
+            <span className="inline-flex items-center gap-1 text-[var(--success)] font-medium">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Ready
+            </span>
+          )}
+          {!checking && errorDetails && (
+            <span className="inline-flex items-center gap-1 text-[var(--danger)] font-medium">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              Permission needed
+            </span>
+          )}
+        </div>
+      </div>
+
+      {errorDetails ? (
+        <div className="p-4 space-y-3">
+          <div>
+            <p className="text-sm font-semibold text-[var(--text-primary)]">
+              {errorDetails.title}
+            </p>
+            <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+              {errorDetails.message}
+            </p>
+          </div>
+
+          <ul className="space-y-1 text-xs text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
+            {errorDetails.guidance.map((step, i) => (
+              <li key={i} className="leading-relaxed">
+                {i + 1}. {step}
+              </li>
             ))}
           </ul>
-        )}
-      </div>
-    );
-  };
 
-  return (
-    <div className="rounded-2xl bg-[#111522] border border-white/[0.08] p-4 sm:p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs font-medium text-[#F5F6FA]">
-          {mode === 'video_call' ? (
-            <Camera className="h-4 w-4 text-[#7667F7]" />
-          ) : (
-            <Mic className="h-4 w-4 text-[#36B9E9]" />
-          )}
-          <span>
-            {mode === 'video_call'
-              ? 'Camera & Microphone Pre-Call Check'
-              : 'Microphone Pre-Call Check'}
-          </span>
-        </div>
-        {status === 'granted' && (
-          <span className="inline-flex items-center gap-1.5 text-xs text-[#30C48D] font-medium">
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            Ready
-          </span>
-        )}
-      </div>
-
-      {mode === 'video_call' && status !== 'denied' && (
-        <div className="relative w-full max-w-sm mx-auto rounded-xl overflow-hidden bg-[#0B0D14] border border-white/[0.08] aspect-video flex items-center justify-center">
-          {status === 'requesting' && (
-            <p className="text-xs text-[#9299AC] px-4 text-center">
-              Requesting camera and microphone permission…
-            </p>
-          )}
-          <video
-            ref={videoRef}
-            autoPlay
-            muted
-            playsInline
-            className={`w-full h-full object-cover scale-x-[-1] ${
-              status === 'granted' ? 'block' : 'hidden'
-            }`}
-          />
-        </div>
-      )}
-
-      {mode === 'audio_call' && status === 'requesting' && (
-        <p className="text-xs text-[#9299AC]">Requesting microphone permission…</p>
-      )}
-
-      {status === 'denied' && renderErrorGuidance()}
-
-      {status === 'granted' && (
-        <div className="flex items-center gap-3">
-          <Mic className="h-4 w-4 text-[#9299AC] shrink-0" />
-          <div className="flex-1 h-2 rounded-full bg-[#0B0D14] border border-white/[0.06] overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-75"
-              style={{
-                width: `${micLevel}%`,
-                backgroundColor: micLevel > 70 ? '#30C48D' : '#7667F7',
-              }}
-            />
-          </div>
-          <span className="text-[11px] text-[#9299AC] tabular-nums w-12 text-right">
-            Mic OK
-          </span>
-        </div>
-      )}
-
-      {status === 'denied' && (
-        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-          <Button
-            type="button"
-            size="sm"
-            variant="primary"
-            onClick={() => void acquireMedia()}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Retry Device Access
-          </Button>
-
-          {mode === 'video_call' &&
-            errorDetails?.kind === 'not_found' &&
-            errorDetails.hasAudioDevice &&
-            onFallbackMode && (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => onFallbackMode('audio_call')}
-              >
-                <Mic className="h-3.5 w-3.5" />
-                Switch to Audio Call
-              </Button>
-            )}
-
-          {onFallbackMode && (
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              onClick={() => onFallbackMode('text_chat')}
+              leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+              onClick={() => startPreview()}
             >
-              Use Text Chat Instead
+              Retry Device Access
             </Button>
-          )}
+            {mode === 'video_call' && onSwitchToAudio && errorDetails.hasAudioDevice && (
+              <Button type="button" size="sm" variant="outline" onClick={onSwitchToAudio}>
+                Use Audio Only
+              </Button>
+            )}
+            {onSwitchToText && (
+              <Button type="button" size="sm" variant="ghost" onClick={onSwitchToText}>
+                Switch to Text Chat
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : mode === 'video_call' ? (
+        <div className="p-3 space-y-2.5">
+          <div className="relative aspect-video rounded-lg overflow-hidden bg-slate-950 border border-[var(--border-subtle)]">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className="w-full h-full object-cover -scale-x-100"
+            />
+            {!ready && (
+              <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-300">
+                Initializing camera preview...
+              </div>
+            )}
+            <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
+              <div className="px-2 py-1 rounded-md bg-slate-950/75 text-white text-[11px] flex items-center gap-2">
+                {previewMuted ? (
+                  <MicOff className="w-3 h-3 text-rose-400" />
+                ) : (
+                  <Mic className="w-3 h-3 text-emerald-400" />
+                )}
+                <div className="w-16 h-1.5 rounded-full bg-white/20 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-75"
+                    style={{ width: `${previewMuted ? 0 : micLevel}%` }}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={togglePreviewMute}
+                className="px-2.5 py-1 rounded-md bg-slate-950/75 hover:bg-slate-900 text-white text-[11px] font-medium cursor-pointer"
+              >
+                {previewMuted ? 'Unmute test' : 'Mute test'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="p-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <button
+              type="button"
+              onClick={togglePreviewMute}
+              aria-label={previewMuted ? 'Unmute mic preview' : 'Mute mic preview'}
+              className="w-9 h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer shrink-0"
+            >
+              {previewMuted ? (
+                <MicOff className="w-4 h-4 text-[var(--danger)]" />
+              ) : (
+                <Mic className="w-4 h-4 text-[var(--success)]" />
+              )}
+            </button>
+            <div className="flex-1 min-w-0 space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[var(--text-primary)]">
+                  {previewMuted ? 'Microphone muted' : 'Microphone input level'}
+                </span>
+                <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                  {previewMuted ? '0%' : `${micLevel}%`}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                <div
+                  className="h-full bg-[var(--accent)] transition-all duration-75"
+                  style={{ width: `${previewMuted ? 0 : micLevel}%` }}
+                />
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
 };
-
-export default MediaPreview;

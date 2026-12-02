@@ -1,9 +1,21 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Studable — Meet People. Share Ideas. Grow Together.</title>
+    <title>Studable — Meaningful Academic & Professional Connections</title>
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('studable_theme') === 'dark') {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+          } else {
+            document.documentElement.style.colorScheme = 'light';
+          }
+        } catch (e) {}
+      })();
+    </script>
     <meta
       name="description"
       content="Discover new people, exchange knowledge, and build meaningful social and professional connections beyond your existing network."
@@ -22,7 +34,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#0B0D14] text-[#F5F6FA] antialiased selection:bg-[#7667F7]/30 selection:text-[#F5F6FA]">
+  <body class="bg-[var(--bg-canvas)] text-[var(--text-primary)] antialiased selection:bg-[var(--accent-soft)] selection:text-[var(--text-primary)]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

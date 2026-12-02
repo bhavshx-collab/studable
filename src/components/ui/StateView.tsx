@@ -12,6 +12,29 @@ interface StateViewProps {
   onAction?: () => void;
 }
 
+const iconConfig: Record<StateKind, { icon: React.ReactNode; tone: string }> = {
+  loading: {
+    icon: <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />,
+    tone: 'bg-[var(--accent-soft)] border-[var(--accent-border)]',
+  },
+  empty: {
+    icon: <Inbox className="w-5 h-5 text-[var(--text-secondary)]" />,
+    tone: 'bg-[var(--bg-subtle)] border-[var(--border-subtle)]',
+  },
+  error: {
+    icon: <AlertCircle className="w-5 h-5 text-[var(--danger)]" />,
+    tone: 'bg-[var(--danger-soft)] border-[var(--danger-border)]',
+  },
+  success: {
+    icon: <CheckCircle2 className="w-5 h-5 text-[var(--success)]" />,
+    tone: 'bg-[var(--success-soft)] border-[var(--success-border)]',
+  },
+  no_users: {
+    icon: <Users className="w-5 h-5 text-[var(--text-secondary)]" />,
+    tone: 'bg-[var(--bg-subtle)] border-[var(--border-subtle)]',
+  },
+};
+
 export const StateView: React.FC<StateViewProps> = ({
   kind,
   title,
@@ -19,23 +42,19 @@ export const StateView: React.FC<StateViewProps> = ({
   actionLabel,
   onAction,
 }) => {
-  const iconMap: Record<StateKind, React.ReactNode> = {
-    loading: <Loader2 className="h-6 w-6 text-[#7667F7] animate-spin" />,
-    empty: <Inbox className="h-6 w-6 text-[#9299AC]" />,
-    error: <AlertCircle className="h-6 w-6 text-[#F16C79]" />,
-    success: <CheckCircle2 className="h-6 w-6 text-[#30C48D]" />,
-    no_users: <Users className="h-6 w-6 text-[#36B9E9]" />,
-  };
+  const cfg = iconConfig[kind];
 
   return (
-    <div className="rounded-2xl bg-[#171B29] border border-white/[0.07] p-8 text-center flex flex-col items-center justify-center max-w-md mx-auto">
-      <div className="h-12 w-12 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center mb-4">
-        {iconMap[kind]}
+    <div className="flex flex-col items-center justify-center text-center py-10 px-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      <div className={`w-10 h-10 rounded-lg border flex items-center justify-center mb-3 ${cfg.tone}`}>
+        {cfg.icon}
       </div>
-      <h3 className="text-base font-semibold text-[#F5F6FA]">{title}</h3>
-      <p className="text-sm text-[#9299AC] mt-2 leading-relaxed">{description}</p>
+      <h3 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h3>
+      <p className="mt-1 text-sm text-[var(--text-secondary)] max-w-md leading-relaxed">
+        {description}
+      </p>
       {actionLabel && onAction && (
-        <Button onClick={onAction} variant="outline" size="sm" className="mt-5">
+        <Button className="mt-4" size="sm" variant="outline" onClick={onAction}>
           {actionLabel}
         </Button>
       )}

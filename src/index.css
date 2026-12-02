@@ -1,43 +1,123 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @layer base {
   :root {
-    color-scheme: dark;
-    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-body: 'Manrope', system-ui, -apple-system, sans-serif;
+    color-scheme: light;
+    --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    --font-body: 'Manrope', 'Inter', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Warm neutral light surfaces */
+    --bg-canvas: #FAF9F7;
+    --bg-surface: #FFFFFF;
+    --bg-subtle: #F3F1EC;
+    --bg-sidebar: #F5F4F0;
+    --bg-elevated: #FFFFFF;
+
+    /* Deep navy typography */
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #64748B;
+
+    /* Subtle hairline borders */
+    --border-subtle: #E6E4DD;
+    --border-strong: #CFCCC2;
+
+    /* Restrained blue accent */
+    --accent: #2563EB;
+    --accent-hover: #1D4ED8;
+    --accent-soft: rgba(37, 99, 235, 0.08);
+    --accent-border: rgba(37, 99, 235, 0.24);
+    --accent-foreground: #FFFFFF;
+
+    /* Semantic statuses */
+    --success: #15803D;
+    --success-soft: rgba(21, 128, 61, 0.09);
+    --success-border: rgba(21, 128, 61, 0.24);
+    --danger: #DC2626;
+    --danger-soft: rgba(220, 38, 38, 0.08);
+    --danger-border: rgba(220, 38, 38, 0.24);
+    --warning: #B45309;
+    --warning-soft: rgba(180, 83, 9, 0.09);
+    --warning-border: rgba(180, 83, 9, 0.24);
+
+    /* Subtle shadows */
+    --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+  }
+
+  html.dark {
+    color-scheme: dark;
+    --bg-canvas: #0C0E14;
+    --bg-surface: #131620;
+    --bg-subtle: #1A1E2B;
+    --bg-sidebar: #10131C;
+    --bg-elevated: #171B26;
+
+    --text-primary: #F1F5F9;
+    --text-secondary: #94A3B8;
+    --text-muted: #64748B;
+
+    --border-subtle: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+
+    --accent: #3B82F6;
+    --accent-hover: #60A5FA;
+    --accent-soft: rgba(59, 130, 246, 0.14);
+    --accent-border: rgba(59, 130, 246, 0.30);
+    --accent-foreground: #FFFFFF;
+
+    --success: #34D399;
+    --success-soft: rgba(52, 211, 153, 0.12);
+    --success-border: rgba(52, 211, 153, 0.28);
+    --danger: #F87171;
+    --danger-soft: rgba(248, 113, 113, 0.12);
+    --danger-border: rgba(248, 113, 113, 0.28);
+    --warning: #FBBF24;
+    --warning-soft: rgba(251, 191, 36, 0.12);
+    --warning-border: rgba(251, 191, 36, 0.28);
+
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32);
+    --shadow-md: 0 12px 28px -4px rgba(0, 0, 0, 0.45);
   }
 
   html {
     scroll-behavior: smooth;
     font-family: var(--font-body);
-    background-color: #0B0D14;
-    color: #F5F6FA;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
-  h1, h2, h3, .font-display {
+  h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
-    text-wrap: balance;
+    letter-spacing: -0.02em;
   }
 
-  .font-mono {
+  code, pre, .font-mono {
     font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
   }
 
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
+  button, a, input, select, textarea {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 }
 
-.glass-surface {
-  background: rgba(17, 21, 34, 0.82);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-xs);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *, ::before, ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

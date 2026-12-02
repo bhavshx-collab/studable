@@ -151,9 +151,9 @@ function mergeMessageHistory(
 
 function AuthLoadingScreen() {
   return (
-    <div className="min-h-screen bg-[#0B0D14] flex flex-col justify-center items-center gap-4 text-[#F5F6FA]">
-      <div className="h-8 w-8 rounded-full border-2 border-[#7667F7] border-t-transparent animate-spin" />
-      <p className="text-sm text-[#9299AC]">Verifying session…</p>
+    <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col justify-center items-center gap-3.5 text-[var(--text-primary)]">
+      <div className="h-7 w-7 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
+      <p className="text-sm text-[var(--text-secondary)]">Verifying session…</p>
     </div>
   );
 }
@@ -925,7 +925,7 @@ function AppRoutes() {
   if (pathname === '/admin') {
     if (authStatus === 'network_error') {
       return (
-        <div className="min-h-screen bg-[#0B0D14] flex flex-col justify-center items-center px-4 py-12 text-[#F5F6FA]">
+        <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col justify-center items-center px-4 py-12 text-[var(--text-primary)]">
           <StateView
             kind="error"
             title="Connection Interrupted"
@@ -953,7 +953,7 @@ function AppRoutes() {
   if (currentRouteName) {
     if (authStatus === 'network_error') {
       return (
-        <div className="min-h-screen bg-[#0B0D14] flex flex-col justify-center items-center px-4 py-12 text-[#F5F6FA]">
+        <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col justify-center items-center px-4 py-12 text-[var(--text-primary)]">
           <StateView
             kind="error"
             title="Connection Interrupted"
@@ -1014,15 +1014,15 @@ function AppRoutes() {
           <div
             className={`mb-4 rounded-xl border px-4 py-2.5 text-sm flex items-center justify-between gap-3 ${
               actionBanner.kind === 'error'
-                ? 'border-[#D96B6B]/40 bg-[#D96B6B]/10 text-[#F5B4B4]'
-                : 'border-[#40B884]/40 bg-[#40B884]/10 text-[#9FE6C7]'
+                ? 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger)]'
+                : 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success)]'
             }`}
           >
             <span>{actionBanner.text}</span>
             <button
               type="button"
               onClick={() => setActionBanner(null)}
-              className="text-xs opacity-75 hover:opacity-100"
+              className="text-xs opacity-75 hover:opacity-100 cursor-pointer"
             >
               Dismiss
             </button>
@@ -1260,7 +1260,7 @@ function AppRoutes() {
 
   // ── 6. 404 Fallback ────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen bg-[#0B0D14] flex flex-col justify-center items-center px-4 py-12 text-[#F5F6FA]">
+    <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col justify-center items-center px-4 py-12 text-[var(--text-primary)]">
       <StateView
         kind="empty"
         title="Page Not Found"

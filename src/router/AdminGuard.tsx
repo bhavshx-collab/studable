@@ -25,24 +25,24 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({
 
   if (!isAdmin) {
     return (
-      <div className="min-h-screen bg-[#0B0D14] flex flex-col justify-center items-center px-4 py-12 text-[#F5F6FA]">
-        <Card className="max-w-md w-full p-8 border-[#F16C79]/30 bg-[#111522] text-center space-y-6">
-          <div className="mx-auto h-14 w-14 rounded-2xl bg-[#F16C79]/15 border border-[#F16C79]/30 flex items-center justify-center">
-            <ShieldAlert className="h-7 w-7 text-[#F16C79]" />
+      <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col justify-center items-center px-4 py-12 text-[var(--text-primary)]">
+        <Card className="max-w-md w-full p-7 border-[var(--danger-border)] text-center space-y-5">
+          <div className="mx-auto h-12 w-12 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] flex items-center justify-center">
+            <ShieldAlert className="h-6 w-6 text-[var(--danger)]" />
           </div>
 
           <div className="space-y-2">
-            <h1 className="font-display text-xl font-semibold">
+            <h1 className="font-display text-lg font-semibold text-[var(--text-primary)]">
               Administrator Access Restricted
             </h1>
-            <p className="text-sm text-[#9299AC] leading-relaxed">
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
               The Studable Trust &amp; Safety Console is restricted to verified platform administrators.
             </p>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-[#171B29] border border-white/[0.08] text-xs text-left text-[#9299AC] space-y-1.5">
-            <div className="font-semibold text-[#F5F6FA] flex items-center gap-1.5">
-              <span>Security Note:</span>
+          <div className="p-3.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-xs text-left text-[var(--text-secondary)] space-y-1">
+            <div className="font-semibold text-[var(--text-primary)]">
+              Security Note
             </div>
             <p>
               Admin role is verified server-side via JWT claims on every API request.
@@ -50,9 +50,9 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({
             </p>
           </div>
 
-          <div className="flex justify-center pt-2">
+          <div className="flex justify-center pt-1">
             <Button variant="outline" onClick={onNavigateHome}>
-              <ArrowLeft className="h-4 w-4" /> Return to Safety
+              <ArrowLeft className="h-4 w-4" /> Return to Home
             </Button>
           </div>
         </Card>

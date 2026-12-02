@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 
 interface AvatarProps {
   name: string;
@@ -7,52 +7,60 @@ interface AvatarProps {
   online?: boolean;
 }
 
-export const Avatar: React.FC<AvatarProps> = ({
-  name,
-  src,
-  size = 'md',
-  online,
-}) => {
-  const [imgFailed, setImgFailed] = useState(false);
+const sizeMap = {
+  sm: 'w-8 h-8 text-xs',
+  md: 'w-10 h-10 text-sm',
+  lg: 'w-12 h-12 text-base',
+  xl: 'w-16 h-16 text-lg',
+};
 
-  const initials = name
-    .split(' ')
-    .filter(Boolean)
-    .map((p) => p[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
+const dotSizeMap = {
+  sm: 'w-2 h-2',
+  md: 'w-2.5 h-2.5',
+  lg: 'w-3 h-3',
+  xl: 'w-3.5 h-3.5',
+};
 
-  const sizes = {
-    sm: 'h-9 w-9 text-xs',
-    md: 'h-11 w-11 text-sm',
-    lg: 'h-14 w-14 text-base',
-    xl: 'h-20 w-20 text-xl',
-  };
+const tonePalette = [
+  'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-100',
+  'bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-200',
+  'bg-stone-200 text-stone-800 dark:bg-stone-800 dark:text-stone-100',
+  'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200',
+  'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200',
+];
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'ST';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export const Avatar: React.FC<AvatarProps> = ({ name, src, size = 'md', online }) => {
+  const safeName = name || 'Studable Member';
+  const paletteIndex =
+    safeName.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % tonePalette.length;
 
   return (
-    <div className="relative inline-flex shrink-0">
-      {src && !imgFailed ? (
+    <div className="relative inline-flex shrink-0 select-none">
+      {src ? (
         <img
           src={src}
-          alt={name}
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className={`${sizes[size]} rounded-full object-cover border border-white/15 bg-[#111522]`}
+          alt={safeName}
+          className={`${sizeMap[size]} rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-subtle)]`}
         />
       ) : (
         <div
-          className={`${sizes[size]} rounded-full bg-gradient-to-br from-[#7667F7]/30 to-[#36B9E9]/25 border border-white/15 flex items-center justify-center font-semibold text-[#F5F6FA]`}
+          aria-label={safeName}
+          className={`${sizeMap[size]} ${tonePalette[paletteIndex]} rounded-full flex items-center justify-center font-display font-semibold border border-[var(--border-subtle)]`}
         >
-          {initials}
+          {getInitials(safeName)}
         </div>
       )}
-      {online !== undefined && (
+      {online && (
         <span
-          aria-label={online ? 'Active' : 'Offline'}
-          className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-[#171B29] ${
-            online ? 'bg-[#30C48D]' : 'bg-[#9299AC]/50'
-          }`}
+          className={`absolute bottom-0 right-0 ${dotSizeMap[size]} rounded-full bg-emerald-500 ring-2 ring-[var(--bg-surface)]`}
+          title="Online"
         />
       )}
     </div>

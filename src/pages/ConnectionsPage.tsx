@@ -1,15 +1,14 @@
 import React, { useState } from 'react';
-import { Check, MessageSquare, Trash2, X } from 'lucide-react';
-import { ConnectionRecord, UserProfile } from '../types/domain';
+import { Check, MessageSquare, UserMinus, X } from 'lucide-react';
 import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
-import { Card } from '../components/ui/Card';
 import { StateView } from '../components/ui/StateView';
+import type { ConnectionRecord, UserProfile } from '../types/domain';
 
 interface ConnectionsPageProps {
   connections: ConnectionRecord[];
-  onAccept: (id: string) => void;
-  onRejectOrRemove: (id: string) => void;
+  onAccept: (connectionId: string) => void;
+  onRejectOrRemove: (connectionId: string) => void;
   onOpenProfile: (user: UserProfile) => void;
   onOpenChat: (user: UserProfile) => void;
   onExploreMatches: () => void;
@@ -27,124 +26,147 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({
 
   const accepted = connections.filter((c) => c.status === 'accepted');
   const pending = connections.filter((c) => c.status !== 'accepted');
-  const list = tab === 'accepted' ? accepted : pending;
+  const activeList = tab === 'accepted' ? accepted : pending;
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.07]">
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
         <div>
-          <h1 className="font-display text-2xl font-semibold">My Connections</h1>
-          <p className="text-sm text-[#9299AC] mt-1">
-            People you&apos;ve mutually connected with after meaningful
-            conversations.
+          <p className="text-xs font-medium text-[var(--text-muted)]">Network</p>
+          <h1 className="text-2xl font-bold text-[var(--text-primary)] mt-1">
+            Connections
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
+            Accepted peers and pending connection invitations.
           </p>
         </div>
 
-        <div className="inline-flex p-1 rounded-xl bg-[#111522] border border-white/[0.08]">
+        <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-0.5 self-start sm:self-auto">
           <button
             type="button"
             onClick={() => setTab('accepted')}
-            className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-medium tabular-nums cursor-pointer transition ${
+            className={`px-3 h-8 rounded-md text-xs font-medium cursor-pointer ${
               tab === 'accepted'
-                ? 'bg-[#7667F7] text-[#F5F6FA]'
-                : 'text-[#9299AC] hover:text-[#F5F6FA]'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            Accepted ({accepted.length})
+            Connected ({accepted.length})
           </button>
           <button
             type="button"
             onClick={() => setTab('pending')}
-            className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-medium tabular-nums cursor-pointer transition ${
+            className={`px-3 h-8 rounded-md text-xs font-medium cursor-pointer ${
               tab === 'pending'
-                ? 'bg-[#7667F7] text-[#F5F6FA]'
-                : 'text-[#9299AC] hover:text-[#F5F6FA]'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            Pending ({pending.length})
+            Requests ({pending.length})
           </button>
         </div>
       </div>
 
-      {list.length === 0 ? (
+      {activeList.length === 0 ? (
         <StateView
           kind="empty"
-          title={
-            tab === 'accepted' ? 'No connections yet' : 'No pending requests'
+          title={tab === 'accepted' ? 'No accepted connections yet' : 'No pending requests'}
+          description={
+            tab === 'accepted'
+              ? 'Meet peers in Discover or Connect Live and send a connection request when conversations click.'
+              : 'Incoming and outgoing connection requests will appear here.'
           }
-          description="Great conversations often lead to lasting connections. Visit the Connection Lobby to meet someone new."
-          actionLabel="Go to Connect Lobby"
+          actionLabel="Open Connect Live"
           onAction={onExploreMatches}
         />
       ) : (
-        <div className="grid sm:grid-cols-2 gap-4">
-          {list.map((conn) => (
-            <Card key={conn.id} className="flex flex-col justify-between gap-4">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)] overflow-hidden">
+          {activeList.map((conn) => (
+            <div
+              key={conn.id}
+              className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[var(--bg-subtle)]/40"
+            >
               <button
                 type="button"
                 onClick={() => onOpenProfile(conn.user)}
-                className="flex items-start gap-3.5 cursor-pointer text-left"
+                className="flex items-center gap-3.5 min-w-0 text-left cursor-pointer"
               >
                 <Avatar
                   name={conn.user.displayName}
                   src={conn.user.avatarUrl}
                   size="md"
+                  online={conn.user.presenceStatus === 'ONLINE' || conn.user.presenceStatus === 'AVAILABLE'}
                 />
                 <div className="min-w-0">
-                  <h3 className="text-sm font-semibold truncate text-[#F5F6FA]">
-                    {conn.user.displayName}
-                  </h3>
-                  <p className="text-xs text-[#9299AC] truncate mt-0.5">
-                    {conn.user.category} · {conn.user.headline}
-                  </p>
-                  {conn.sharedTopic && (
-                    <p className="text-xs text-[#36B9E9] mt-1.5">
-                      Met via {conn.sharedTopic}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                      {conn.user.displayName}
                     </p>
-                  )}
+                    <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                      {conn.user.category}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                    {conn.user.headline || conn.user.category}
+                    {conn.sharedTopic ? ` · Topic: ${conn.sharedTopic}` : ''}
+                  </p>
                 </div>
               </button>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/[0.06]">
-                {conn.status === 'accepted' && (
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                {conn.status === 'accepted' ? (
                   <>
+                    <Button
+                      size="sm"
+                      leftIcon={<MessageSquare className="w-3.5 h-3.5" />}
+                      onClick={() => onOpenChat(conn.user)}
+                    >
+                      Message
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="Remove connection"
+                      aria-label={`Remove ${conn.user.displayName}`}
+                      onClick={() => onRejectOrRemove(conn.id)}
+                    >
+                      <UserMinus className="w-4 h-4" />
+                    </Button>
+                  </>
+                ) : conn.status === 'pending_incoming' ? (
+                  <>
+                    <Button
+                      size="sm"
+                      leftIcon={<Check className="w-3.5 h-3.5" />}
+                      onClick={() => onAccept(conn.id)}
+                    >
+                      Accept
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      leftIcon={<X className="w-3.5 h-3.5" />}
+                      onClick={() => onRejectOrRemove(conn.id)}
+                    >
+                      Decline
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <span className="px-2.5 py-1 rounded-md text-xs bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                      Awaiting response
+                    </span>
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={() => onRejectOrRemove(conn.id)}
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-[#F16C79]" /> Remove
-                    </Button>
-                    <Button size="sm" onClick={() => onOpenChat(conn.user)}>
-                      <MessageSquare className="h-3.5 w-3.5" /> Message
+                      Cancel
                     </Button>
                   </>
-                )}
-                {conn.status === 'pending_incoming' && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => onRejectOrRemove(conn.id)}
-                    >
-                      <X className="h-3.5 w-3.5" /> Reject
-                    </Button>
-                    <Button size="sm" onClick={() => onAccept(conn.id)}>
-                      <Check className="h-3.5 w-3.5" /> Accept
-                    </Button>
-                  </>
-                )}
-                {conn.status === 'pending_outgoing' && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => onRejectOrRemove(conn.id)}
-                  >
-                    Cancel Request
-                  </Button>
                 )}
               </div>
-            </Card>
+            </div>
           ))}
         </div>
       )}
