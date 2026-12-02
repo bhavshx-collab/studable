@@ -12,6 +12,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SignalingService } from '../services/signalingService.ts';
 import { getIceServers } from '../services/webrtcApi.ts';
 import type { ConversationMode } from '../types/domain';
+import {
+  classifyMediaError,
+  requestUserMediaForMode,
+} from '../utils/mediaPermissions';
 
 export type CallMode = ConversationMode;
 
@@ -133,25 +137,10 @@ export function useWebRTC({
 
   const getLocalMedia = useCallback(async (): Promise<MediaStream | null> => {
     if (mode === 'text_chat') return null;
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setPermissionError('Your browser does not support live camera/microphone streaming.');
-      return null;
-    }
     try {
-      const constraints: MediaStreamConstraints = {
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video:
-          mode === 'video_call'
-            ? { facingMode: facingModeRef.current, width: { ideal: 1280 }, height: { ideal: 720 } }
-            : false,
-      };
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      const stream = await requestUserMediaForMode(mode, facingModeRef.current);
 
-      if (mode === 'video_call' && navigator.mediaDevices.enumerateDevices) {
+      if (mode === 'video_call' && navigator.mediaDevices?.enumerateDevices) {
         navigator.mediaDevices
           .enumerateDevices()
           .then((devices) => {
@@ -163,14 +152,8 @@ export function useWebRTC({
 
       return stream;
     } catch (err) {
-      const e = err as Error;
-      if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
-        setPermissionError('Camera/microphone permission was denied. Enable permissions in browser settings to join calls.');
-      } else if (e.name === 'NotFoundError' || e.name === 'DevicesNotFoundError') {
-        setPermissionError('No camera or microphone was detected on this device.');
-      } else {
-        setPermissionError(`Could not access media devices: ${e.message}`);
-      }
+      const details = await classifyMediaError(err, mode);
+      setPermissionError(`${details.title}: ${details.message}`);
       return null;
     }
   }, [mode]);

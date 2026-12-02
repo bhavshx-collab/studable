@@ -85,8 +85,9 @@ class Settings(BaseSettings):
     WS_MAX_CONNECTIONS_PER_USER: int = 5
 
     # ── WebRTC / Video Calling ───────────────────────────────────────────────
-    # Set VIDEO_CALLING_ENABLED=true in Railway to enable video/audio modes.
-    VIDEO_CALLING_ENABLED: bool = False
+    # Default True once Phase 11 safety checks are active; set VIDEO_CALLING_ENABLED=false
+    # in Railway at any time to disable video/audio calling without redeploying frontend.
+    VIDEO_CALLING_ENABLED: bool = True
     # STUN servers (comma-separated URLs)
     STUN_URLS: str = "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302"
     # TURN server config — leave empty to use STUN only (may fail cross-NAT)

@@ -199,6 +199,7 @@ function AppRoutes() {
   const [endedConversations, setEndedConversations] = useState<Record<string, boolean>>({});
   const [liveOnlineCount, setLiveOnlineCount] = useState<number | null>(null);
   const [webrtcConfig, setWebrtcConfig] = useState<WebRTCConfig | null>(null);
+  const [webrtcConfigLoading, setWebrtcConfigLoading] = useState<boolean>(true);
   const [activeCall, setActiveCall] = useState<ActiveCallInfo | null>(null);
   const [lastMatchPrefs, setLastMatchPrefs] = useState<LobbyMatchPrefs | null>(null);
   const [autoSearchRequest, setAutoSearchRequest] = useState<AutoSearchRequest | null>(null);
@@ -233,6 +234,28 @@ function AppRoutes() {
   }, [actionBanner]);
 
   // ── WebSocket lifecycle helpers ────────────────────────────────────────────
+
+  const refreshWebRTCConfig = useCallback(async () => {
+    setWebrtcConfigLoading(true);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const cfg = await getWebRTCConfig();
+        setWebrtcConfig(cfg);
+        webrtcConfigRef.current = cfg;
+        if (cfg.video_calling_enabled && getAccessToken()) {
+          void signalingService.connect();
+        }
+        setWebrtcConfigLoading(false);
+        return cfg;
+      } catch {
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 600));
+        }
+      }
+    }
+    setWebrtcConfigLoading(false);
+    return null;
+  }, []);
 
   const connectRealTimeServices = useCallback(() => {
     presenceWs.connect();
@@ -280,6 +303,9 @@ function AppRoutes() {
       setAuthStatus('authenticated');
       setAuthErrorMessage(null);
       connectRealTimeServices();
+      if (!webrtcConfigRef.current) {
+        void refreshWebRTCConfig();
+      }
 
       getLiveOnlineCount().then((count) => {
         if (count !== null) setLiveOnlineCount(count);
@@ -309,7 +335,7 @@ function AppRoutes() {
         await syncConversationMessages(activeConv.id);
       }
     },
-    [connectRealTimeServices, syncConversationMessages]
+    [connectRealTimeServices, refreshWebRTCConfig, syncConversationMessages]
   );
 
   const clearAuthState = useCallback(() => {
@@ -373,17 +399,7 @@ function AppRoutes() {
     let mounted = true;
 
     restoreSession();
-
-    getWebRTCConfig()
-      .then((cfg) => {
-        if (!mounted) return;
-        setWebrtcConfig(cfg);
-        webrtcConfigRef.current = cfg;
-        if (cfg.video_calling_enabled && getAccessToken()) {
-          void signalingService.connect();
-        }
-      })
-      .catch(() => {});
+    void refreshWebRTCConfig();
 
     const unsubSessionExpired = onSessionExpired(() => {
       if (mounted) {
@@ -547,20 +563,25 @@ function AppRoutes() {
     clearAuthState,
     disconnectRealTimeServices,
     refreshSocialState,
+    refreshWebRTCConfig,
     restoreSession,
     syncConversationMessages,
   ]);
 
-  // Sync messages & mark read whenever opening /messages on an active conversation
+  // Sync messages & mark read whenever opening /messages on an active conversation,
+  // and ensure WebRTC config is loaded when entering /connect.
   useEffect(() => {
     const seg = pathname.replace(/^\//, '').toLowerCase();
+    if (seg === 'connect' && authStatus === 'authenticated' && !webrtcConfigRef.current) {
+      void refreshWebRTCConfig();
+    }
     if (seg === 'messages' && activeConversationId && authStatus === 'authenticated') {
       syncConversationMessages(activeConversationId);
       if (!messagingWs.markRead(activeConversationId)) {
         markConversationReadApi(activeConversationId);
       }
     }
-  }, [pathname, activeConversationId, authStatus, syncConversationMessages]);
+  }, [pathname, activeConversationId, authStatus, refreshWebRTCConfig, syncConversationMessages]);
 
   // ── Logout ────────────────────────────────────────────────────────────────
   const handleLogout = useCallback(async () => {
@@ -1042,6 +1063,7 @@ function AppRoutes() {
             defaultInterests={currentUser.interests}
             liveOnlineCount={liveOnlineCount}
             webrtcConfig={webrtcConfig}
+            webrtcConfigLoading={webrtcConfigLoading}
             isAdultVerified={currentUser.isAdultVerified}
             isMinor={currentUser.isMinor}
             autoSearchRequest={autoSearchRequest}

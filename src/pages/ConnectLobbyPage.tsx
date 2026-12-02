@@ -59,6 +59,7 @@ interface ConnectLobbyPageProps {
   defaultTopic?: string;
   liveOnlineCount: number | null;
   webrtcConfig?: WebRTCConfig | null;
+  webrtcConfigLoading?: boolean;
   isAdultVerified?: boolean;
   isMinor?: boolean;
   autoSearchRequest?: AutoSearchRequest | null;
@@ -84,6 +85,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   defaultTopic = 'Building reliable real-world AI products',
   liveOnlineCount,
   webrtcConfig = null,
+  webrtcConfigLoading = false,
   isAdultVerified = false,
   isMinor = false,
   autoSearchRequest = null,
@@ -706,7 +708,12 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
               You are always paired with someone in the same mode.
             </p>
           </div>
-          {!videoCallingEnabled && (
+          {webrtcConfigLoading && !videoCallingEnabled && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 text-[#9299AC]">
+              Checking audio &amp; video availability…
+            </span>
+          )}
+          {!webrtcConfigLoading && !videoCallingEnabled && (
             <span className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 text-[#9299AC]">
               <Lock className="h-3 w-3" />
               Audio &amp; Video gated by feature flag
@@ -773,7 +780,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
                     <span className="text-xs sm:text-sm font-semibold">{label}</span>
                     {disabled && !isMinor && (
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] text-[#9299AC]">
-                        Coming Soon
+                        {webrtcConfigLoading ? 'Loading…' : 'Disabled'}
                       </span>
                     )}
                     {disabled && isMinor && (
@@ -796,6 +803,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
               mode={conversationMode}
               onReady={setMediaReady}
               onError={setMediaError}
+              onFallbackMode={handleSelectConversationMode}
             />
 
             <div className="rounded-xl bg-[#0B0D14] border border-white/[0.08] p-3.5 space-y-2.5 text-xs">
@@ -837,7 +845,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
               )}
             </div>
 
-            {mediaError && (
+            {mediaError && !isCallMode && (
               <p className="text-xs text-[#F5B4B4]">{mediaError}</p>
             )}
           </div>

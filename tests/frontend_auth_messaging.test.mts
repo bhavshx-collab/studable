@@ -22,6 +22,7 @@ const connectionSvc = await import('../src/services/connectionService.ts');
 const discoverSvc = await import('../src/services/discoverService.ts');
 const webrtcApi = await import('../src/services/webrtcApi.ts');
 const matchingSvc = await import('../src/services/matchingService.ts');
+const mediaPerms = await import('../src/utils/mediaPermissions.ts');
 
 function makeFakeJwt(expOffsetSeconds: number, sub = 'user-123'): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
@@ -472,5 +473,98 @@ test('webrtcApi & matchingService serialize video_call mode, confirm_adult, and 
   } finally {
     globalThis.fetch = originalFetch;
     authApi.setAccessToken(null);
+  }
+});
+
+test('mediaPermissions classifies insecure context, blocked permissions, missing camera, and in-use hardware', async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevNav = (globalThis as { navigator?: unknown }).navigator;
+
+  try {
+    // 1. Insecure non-HTTPS context
+    (globalThis as { window?: unknown }).window = { isSecureContext: false };
+    const insecureSupport = mediaPerms.checkMediaSupport();
+    assert.equal(insecureSupport.ok, false);
+    if (!insecureSupport.ok) {
+      assert.equal(insecureSupport.details.kind, 'insecure_context');
+    }
+
+    // 2. Secure context with mocked navigator.mediaDevices + permissions
+    (globalThis as { window?: unknown }).window = { isSecureContext: true };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: async () => ({ getTracks: () => [] }),
+          enumerateDevices: async () => [{ kind: 'audioinput' }],
+        },
+        permissions: {
+          query: async ({ name }: { name: string }) => ({
+            state: name === 'camera' ? 'denied' : 'granted',
+          }),
+        },
+      },
+    });
+
+    const blockedErr = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+    const blocked = await mediaPerms.classifyMediaError(blockedErr, 'video_call');
+    assert.equal(blocked.kind, 'blocked');
+    assert.ok(blocked.guidance.length >= 2);
+
+    const notFoundErr = Object.assign(new Error('Requested device not found'), { name: 'NotFoundError' });
+    const notFound = await mediaPerms.classifyMediaError(notFoundErr, 'video_call');
+    assert.equal(notFound.kind, 'not_found');
+    assert.equal(notFound.hasAudioDevice, true);
+    assert.equal(notFound.hasVideoDevice, false);
+
+    const inUseErr = Object.assign(new Error('Could not start video source'), { name: 'NotReadableError' });
+    const inUse = await mediaPerms.classifyMediaError(inUseErr, 'video_call');
+    assert.equal(inUse.kind, 'in_use');
+  } finally {
+    if (prevWindow !== undefined) {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    } else {
+      delete (globalThis as { window?: unknown }).window;
+    }
+    if (prevNav !== undefined) {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+    }
+  }
+});
+
+test('requestUserMediaForMode falls back to basic constraints on OverconstrainedError', async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevNav = (globalThis as { navigator?: unknown }).navigator;
+  const seenConstraints: Array<MediaStreamConstraints | undefined> = [];
+
+  try {
+    (globalThis as { window?: unknown }).window = { isSecureContext: true };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: async (constraints?: MediaStreamConstraints) => {
+            seenConstraints.push(constraints);
+            if (seenConstraints.length === 1) {
+              throw Object.assign(new Error('Constraint failed'), { name: 'OverconstrainedError' });
+            }
+            return { getTracks: () => [] } as unknown as MediaStream;
+          },
+        },
+      },
+    });
+
+    await mediaPerms.requestUserMediaForMode('video_call', 'user');
+    assert.equal(seenConstraints.length, 2);
+    assert.deepEqual(seenConstraints[1], { audio: true, video: true });
+  } finally {
+    if (prevWindow !== undefined) {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    } else {
+      delete (globalThis as { window?: unknown }).window;
+    }
+    if (prevNav !== undefined) {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+    }
   }
 });
