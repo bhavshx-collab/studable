@@ -8,6 +8,20 @@
     --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
     --font-body: 'Manrope', 'Inter', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --font-editorial: 'Instrument Serif', Georgia, serif;
+    --font-swiss: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+    --font-inter: 'Inter', system-ui, -apple-system, sans-serif;
+
+    /* Editorial / Swiss Modernist Landing Tokens (Light) */
+    --editorial-bg: #F5F2EA;
+    --editorial-surface: #ECE8DE;
+    --editorial-ink: #171717;
+    --editorial-ink-muted: #52524E;
+    --editorial-ink-subtle: #75756F;
+    --editorial-cobalt: #244FC5;
+    --editorial-cobalt-hover: #1C3FA3;
+    --editorial-border: rgba(23, 23, 23, 0.14);
+    --editorial-border-strong: rgba(23, 23, 23, 0.28);
 
     /* Warm neutral light surfaces */
     --bg-canvas: #FAF9F7;
@@ -51,6 +65,16 @@
 
   html.dark {
     color-scheme: dark;
+    --editorial-bg: #121210;
+    --editorial-surface: #1A1A17;
+    --editorial-ink: #F2EFE7;
+    --editorial-ink-muted: #A8A59C;
+    --editorial-ink-subtle: #7B7870;
+    --editorial-cobalt: #5B82F6;
+    --editorial-cobalt-hover: #7EA0FA;
+    --editorial-border: rgba(242, 239, 231, 0.14);
+    --editorial-border-strong: rgba(242, 239, 231, 0.28);
+
     --bg-canvas: #0C0E14;
     --bg-surface: #131620;
     --bg-subtle: #1A1E2B;
@@ -114,6 +138,18 @@
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-xs);
+}
+
+.font-editorial {
+  font-family: var(--font-editorial);
+}
+
+.font-swiss {
+  font-family: var(--font-swiss);
+}
+
+.font-inter {
+  font-family: var(--font-inter);
 }
 
 @media (prefers-reduced-motion: reduce) {
