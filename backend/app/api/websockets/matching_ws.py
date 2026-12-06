@@ -25,8 +25,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from redis.asyncio import Redis
 
-from app.api.websockets.ws_utils import WsRateLimiter, authenticate_websocket
-from app.core.database import SessionLocal
+from app.api.websockets.ws_utils import WebSocketDbSession, WsRateLimiter, authenticate_websocket
 from app.core.redis import get_redis
 from app.services.matching_service import cancel_queue, get_match_status
 
@@ -54,21 +53,19 @@ async def matching_websocket(
     channel = f"channel:user:{user_id}"
     await pubsub.subscribe(channel)
 
-    db = SessionLocal()
-    try:
+    async with WebSocketDbSession(websocket) as db:
         initial_status = await get_match_status(redis, db, user_id)
         await websocket.send_json({
             "type": "matching.status",
             "user_id": user_id,
             "data": initial_status,
         })
-    finally:
-        db.close()
 
     # ── 3. Forward Pub/Sub Channel Events ─────────────────────────────────────
     pubsub_task: Optional[asyncio.Task] = None
 
     async def _pubsub_forwarder():
+        pubsub_failed = False
         try:
             async for message in pubsub.listen():
                 if message and message.get("type") == "message":
@@ -80,6 +77,7 @@ async def matching_websocket(
         except asyncio.CancelledError:
             pass
         except Exception as p_exc:
+            pubsub_failed = True
             logger.debug("Pubsub forwarder error: %s", p_exc)
         finally:
             try:
@@ -87,6 +85,11 @@ async def matching_websocket(
                 await pubsub.aclose()
             except Exception:
                 pass
+            if pubsub_failed:
+                try:
+                    await websocket.close(code=1011, reason="Pub/Sub stream interrupted")
+                except Exception:
+                    pass
 
     pubsub_task = asyncio.create_task(_pubsub_forwarder())
 
@@ -107,12 +110,11 @@ async def matching_websocket(
             msg_type = data.get("type")
             if msg_type == "ping":
                 await websocket.send_json({"type": "pong"})
+            elif msg_type == "heartbeat":
+                await websocket.send_json({"type": "heartbeat.ack"})
             elif msg_type == "cancel":
-                db_session = SessionLocal()
-                try:
+                async with WebSocketDbSession(websocket) as db_session:
                     await cancel_queue(redis, db_session, user_id)
-                finally:
-                    db_session.close()
 
     except WebSocketDisconnect:
         logger.info("Matching WS disconnected: user=%s", user_id)

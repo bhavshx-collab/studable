@@ -21,6 +21,7 @@ import { INTEREST_OPTIONS, POPULAR_TOPICS } from '../constants/appContent';
 import {
   acceptMatchProposal,
   cancelMatchingQueue,
+  extractAcceptCompletionPayload,
   getMatchStatus,
   joinMatchingQueue,
   matchingWs,
@@ -115,7 +116,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   const [lifecycle, setLifecycle] = useState<MatchLifecycleState>('idle');
   const [proposal, setProposal] = useState<MatchProposal | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [wsConnected, setWsConnected] = useState(false);
+  const [wsConnected, setWsConnected] = useState(() => matchingWs.isConnected());
   const [queueSeconds, setQueueSeconds] = useState(0);
   const [proposalRemainingSec, setProposalRemainingSec] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -142,6 +143,10 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
 
   const enteredConvRef = useRef<string | null>(null);
   const handledAutoSearchNonceRef = useRef<number | null>(null);
+  const proposalRef = useRef<MatchProposal | null>(null);
+  proposalRef.current = proposal;
+  const lifecycleRef = useRef<MatchLifecycleState>('idle');
+  lifecycleRef.current = lifecycle;
   const avEnabled = Boolean(webrtcConfig?.video_calling_enabled);
 
   useEffect(() => {
@@ -163,84 +168,120 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
       if (!convId || enteredConvRef.current === convId) return;
       enteredConvRef.current = convId;
 
-      const peerRaw = rawEvent.peer || proposal?.peer;
+      const currentProposal = proposalRef.current;
+      const peerRaw = rawEvent.peer || currentProposal?.peer;
       const peer = mapBackendUser(peerRaw);
       const activeMode = (rawEvent.conversation_mode ||
-        proposal?.conversationMode ||
+        currentProposal?.conversationMode ||
         prefsRef.current.conversationMode) as ConversationMode;
       const resolvedTopic =
-        rawEvent.topic || proposal?.topic || prefsRef.current.topic || 'Open Conversation';
+        rawEvent.topic || currentProposal?.topic || prefsRef.current.topic || 'Open Conversation';
 
       setLifecycle('idle');
       setProposal(null);
       setCancelledBanner(false);
       onEnterChat(peer, resolvedTopic, convId, activeMode, prefsRef.current);
     },
-    [onEnterChat, proposal]
+    [onEnterChat]
+  );
+
+  const applyServerStatus = useCallback(
+    (status: any) => {
+      if (!status || !status.status) return;
+
+      if ((status.status === 'COMPLETED' || status.status === 'ACCEPTED') && status.conversation_id) {
+        handleSessionEntered(status);
+        return;
+      }
+
+      if (status.status === 'EXPIRED') {
+        setProposal(null);
+        setLifecycle('timeout');
+        return;
+      }
+
+      if (status.status === 'REJECTED') {
+        setProposal(null);
+        setLifecycle((prev) =>
+          prev === 'match_found' || prev === 'awaiting_peer_acceptance' ? 'no_match' : prev
+        );
+        return;
+      }
+
+      if (status.status === 'IDLE' || status.status === 'CANCELLED') {
+        const activeProposal = proposalRef.current;
+        const expiredLocally =
+          activeProposal &&
+          new Date(activeProposal.expiresAtIso).getTime() <= Date.now() &&
+          (lifecycleRef.current === 'match_found' || lifecycleRef.current === 'awaiting_peer_acceptance');
+
+        setLifecycle((prev) => {
+          if (expiredLocally) return 'timeout';
+          return prev === 'queuing' || prev === 'match_found' || prev === 'awaiting_peer_acceptance'
+            ? 'idle'
+            : prev;
+        });
+        setProposal(null);
+        return;
+      }
+
+      if (status.status === 'QUEUED') {
+        setProposal(null);
+        setLifecycle('queuing');
+        return;
+      }
+
+      if (status.status === 'MATCH_FOUND') {
+        const mapped: MatchProposal = {
+          matchId: status.match_id,
+          peer: mapBackendUser(status.peer),
+          topic: status.topic || 'Open Conversation',
+          mode: (status.mode || 'random') as MatchingMode,
+          conversationMode: (status.conversation_mode ||
+            prefsRef.current.conversationMode) as ConversationMode,
+          expiresAtIso: status.expires_at || new Date(Date.now() + 25000).toISOString(),
+          selfAccepted: Boolean(status.self_accepted),
+          peerAccepted: Boolean(status.peer_accepted),
+          score: status.score,
+          conversationId: status.conversation_id,
+        };
+        setProposal(mapped);
+        setLifecycle(mapped.selfAccepted ? 'awaiting_peer_acceptance' : 'match_found');
+      }
+    },
+    [handleSessionEntered]
   );
 
   const syncFromServer = useCallback(async () => {
     const status = await getMatchStatus();
-    if (!status || !status.status) return;
+    applyServerStatus(status);
+  }, [applyServerStatus]);
 
-    if (
-      status.status === 'IDLE' ||
-      status.status === 'CANCELLED' ||
-      status.status === 'REJECTED'
-    ) {
-      setLifecycle((prev) =>
-        prev === 'queuing' || prev === 'match_found' || prev === 'awaiting_peer_acceptance'
-          ? 'idle'
-          : prev
-      );
-      setProposal(null);
-      return;
-    }
+  const handleSessionEnteredRef = useRef(handleSessionEntered);
+  handleSessionEnteredRef.current = handleSessionEntered;
+  const applyServerStatusRef = useRef(applyServerStatus);
+  applyServerStatusRef.current = applyServerStatus;
 
-    if (status.status === 'EXPIRED') {
-      setProposal(null);
-      setLifecycle('timeout');
-      return;
-    }
-
-    if (status.status === 'QUEUED') {
-      setLifecycle('queuing');
-      return;
-    }
-
-    if (status.status === 'MATCH_FOUND') {
-      const mapped: MatchProposal = {
-        matchId: status.match_id,
-        peer: mapBackendUser(status.peer),
-        topic: status.topic || 'Open Conversation',
-        mode: (status.mode || 'random') as MatchingMode,
-        conversationMode: (status.conversation_mode || conversationMode) as ConversationMode,
-        expiresAtIso: status.expires_at || new Date(Date.now() + 25000).toISOString(),
-        selfAccepted: Boolean(status.self_accepted),
-        peerAccepted: Boolean(status.peer_accepted),
-        score: status.score,
-        conversationId: status.conversation_id,
-      };
-      setProposal(mapped);
-      setLifecycle(mapped.selfAccepted ? 'awaiting_peer_acceptance' : 'match_found');
-      return;
-    }
-
-    if (status.status === 'ACCEPTED' && status.conversation_id) {
-      handleSessionEntered(status);
-    }
-  }, [conversationMode, handleSessionEntered]);
-
-  // WebSocket lifecycle + initial sync
+  // WebSocket lifecycle + initial sync (single stable subscription across proposal updates)
   useEffect(() => {
     matchingWs.connect();
     void syncFromServer();
 
-    const unsubConn = matchingWs.onConnectionChange(setWsConnected);
+    const unsubConn = matchingWs.onConnectionChange((connected) => {
+      setWsConnected(connected);
+      if (connected) {
+        void syncFromServer();
+      }
+    });
     const unsubEvt = matchingWs.onEvent((event: any) => {
       if (!event?.type) return;
 
-      if (event.type === 'match_found') {
+      if (event.type === 'matching_status') {
+        applyServerStatusRef.current(event.data);
+      } else if (event.type === 'matching_queued') {
+        setProposal(null);
+        setLifecycle('queuing');
+      } else if (event.type === 'match_found') {
         const mapped: MatchProposal = {
           matchId: event.match_id,
           peer: mapBackendUser(event.peer),
@@ -256,10 +297,13 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         setCancelledBanner(false);
         setProposal(mapped);
         setLifecycle('match_found');
+      } else if (event.type === 'self_accepted') {
+        setProposal((prev) => (prev ? { ...prev, selfAccepted: true } : prev));
+        setLifecycle('awaiting_peer_acceptance');
       } else if (event.type === 'peer_accepted') {
         setProposal((prev) => (prev ? { ...prev, peerAccepted: true } : prev));
       } else if (event.type === 'match_confirmed') {
-        handleSessionEntered(event);
+        handleSessionEnteredRef.current(event);
       } else if (event.type === 'match_rejected' || event.type === 'match_cancelled') {
         setProposal(null);
         setLifecycle('no_match');
@@ -273,7 +317,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
       unsubConn();
       unsubEvt();
     };
-  }, [handleSessionEntered, syncFromServer]);
+  }, [syncFromServer]);
 
   // Fallback polling while active
   useEffect(() => {
@@ -304,17 +348,20 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
       setProposalRemainingSec(0);
       return;
     }
+    let expiredSyncTriggered = false;
     const tick = () => {
-      const diff = Math.max(
-        0,
-        Math.ceil((new Date(proposal.expiresAtIso).getTime() - Date.now()) / 1000)
-      );
+      const msLeft = new Date(proposal.expiresAtIso).getTime() - Date.now();
+      const diff = Math.max(0, Math.ceil(msLeft / 1000));
       setProposalRemainingSec(diff);
+      if (msLeft <= 0 && !expiredSyncTriggered) {
+        expiredSyncTriggered = true;
+        void syncFromServer();
+      }
     };
     tick();
     const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
-  }, [proposal]);
+  }, [proposal, syncFromServer]);
 
   const startSearchWithPrefs = useCallback(
     async (prefs: LobbyMatchPrefs) => {
@@ -387,15 +434,20 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     setSubmitting(true);
     try {
       const res = await acceptMatchProposal(proposal.matchId);
-      if (res?.conversation_id) {
-        handleSessionEntered(res);
+      const completedPayload = extractAcceptCompletionPayload(res);
+      if (completedPayload) {
+        handleSessionEntered(completedPayload);
       } else {
         setProposal((prev) => (prev ? { ...prev, selfAccepted: true } : prev));
         setLifecycle('awaiting_peer_acceptance');
+        void syncFromServer();
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to confirm match.');
-      setLifecycle('error');
+      await syncFromServer();
+      if (!enteredConvRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to confirm match.');
+        setLifecycle('error');
+      }
     } finally {
       setSubmitting(false);
     }

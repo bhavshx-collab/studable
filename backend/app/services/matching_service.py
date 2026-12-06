@@ -16,6 +16,7 @@ Queue Architecture:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -69,6 +70,30 @@ def _match_accepted_key(match_id: str) -> str:
 
 def _completed_key(user_id: str) -> str:
     return f"matching:completed:{user_id}"
+
+
+def _outcome_key(user_id: str) -> str:
+    return f"matching:outcome:{user_id}"
+
+
+def _match_lock_key(match_id: str) -> str:
+    return f"matching:match:{match_id}:completing"
+
+
+def _match_result_key(match_id: str) -> str:
+    return f"matching:match:{match_id}:result"
+
+
+def _parse_iso_dt(raw: str | None) -> Optional[datetime]:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return None
 
 
 def _decode_redis_hash(raw: dict[Any, Any] | None) -> dict[str, str]:
@@ -269,8 +294,9 @@ async def join_queue(
     if current_req and current_req.get("status") == "QUEUED":
         return False, "User is already queued for matching.", {}
 
-    # Clear any stale completed notification when re-queuing
+    # Clear any stale completed/outcome notification when re-queuing
     await redis.delete(_completed_key(user_id))
+    await redis.delete(_outcome_key(user_id))
 
     # Transition presence to MATCHING (backend authorized)
     await set_presence(redis, user_id, PresenceStatus.MATCHING)
@@ -343,6 +369,7 @@ async def cancel_queue(
 
     await redis.delete(_user_req_key(user_id))
     await redis.delete(_completed_key(user_id))
+    await redis.delete(_outcome_key(user_id))
 
     # Mark active DB match request as CANCELLED
     active_req = db.execute(
@@ -395,6 +422,21 @@ async def get_match_status(
             u2_id = match_dict.get("user2_id")
             peer_id = u2_id if u1_id == user_id else u1_id
 
+            expires_dt = _parse_iso_dt(match_dict.get("expires_at"))
+            accepted_members = await redis.smembers(_match_accepted_key(match_id))
+            acc_set = {
+                m.decode("utf-8") if isinstance(m, bytes) else str(m)
+                for m in accepted_members
+            }
+
+            if (
+                expires_dt is not None
+                and expires_dt <= datetime.now(timezone.utc)
+                and not (u1_id in acc_set and u2_id in acc_set)
+            ):
+                await expire_match(redis, db, match_id)
+                return {"status": "EXPIRED", "match_id": match_id}
+
             peer = db.execute(
                 select(User).options(
                     joinedload(User.interests),
@@ -402,12 +444,6 @@ async def get_match_status(
                     joinedload(User.skills),
                 ).where(User.id == peer_id)
             ).unique().scalar_one_or_none()
-
-            accepted_members = await redis.smembers(_match_accepted_key(match_id))
-            acc_set = {
-                m.decode("utf-8") if isinstance(m, bytes) else str(m)
-                for m in accepted_members
-            }
 
             return {
                 "status": match_dict.get("status", "MATCH_FOUND"),
@@ -436,6 +472,18 @@ async def get_match_status(
                     "status": "COMPLETED",
                     **completed_data,
                 }
+        except Exception:
+            pass
+
+    # Check recent expiration / rejection outcome (handles missed WS events on poll/reconnect)
+    outcome_raw = await redis.get(_outcome_key(user_id))
+    if outcome_raw:
+        if isinstance(outcome_raw, bytes):
+            outcome_raw = outcome_raw.decode("utf-8")
+        try:
+            outcome_data = json.loads(outcome_raw)
+            if outcome_data.get("status") in ("EXPIRED", "REJECTED"):
+                return outcome_data
         except Exception:
             pass
 
@@ -557,27 +605,108 @@ async def propose_match(
     return match_id
 
 
+async def _load_completed_result_for_caller(
+    redis: Redis,
+    db: Session,
+    match_id: str,
+    user_id: str,
+    u1_id: str,
+    u2_id: str,
+    conversation_mode: str = "text_chat",
+) -> Optional[dict[str, Any]]:
+    """Return cached or DB-backed completion info for *user_id* if *match_id* already completed."""
+    raw_res = await redis.get(_match_result_key(match_id))
+    if raw_res:
+        if isinstance(raw_res, bytes):
+            raw_res = raw_res.decode("utf-8")
+        try:
+            cached = json.loads(raw_res)
+            conv_id = cached.get("conversation_id")
+            if conv_id:
+                peer_id = u2_id if user_id == u1_id else u1_id
+                peer = (
+                    db.execute(
+                        select(User)
+                        .options(joinedload(User.interests), joinedload(User.languages), joinedload(User.skills))
+                        .where(User.id == peer_id)
+                    )
+                    .unique()
+                    .scalar_one_or_none()
+                )
+                return {
+                    "status": "COMPLETED",
+                    "conversation_id": conv_id,
+                    "topic": cached.get("topic"),
+                    "conversation_mode": cached.get("conversation_mode") or conversation_mode,
+                    "peer": format_peer_summary(peer) if peer else None,
+                }
+        except Exception:
+            pass
+
+    conv = db.execute(
+        select(Conversation).where(
+            Conversation.status == "active",
+            or_(
+                (Conversation.participant_a == u1_id) & (Conversation.participant_b == u2_id),
+                (Conversation.participant_a == u2_id) & (Conversation.participant_b == u1_id),
+            ),
+        )
+    ).scalars().first()
+    if conv is None:
+        return None
+    peer_id = u2_id if user_id == u1_id else u1_id
+    peer = (
+        db.execute(
+            select(User)
+            .options(joinedload(User.interests), joinedload(User.languages), joinedload(User.skills))
+            .where(User.id == peer_id)
+        )
+        .unique()
+        .scalar_one_or_none()
+    )
+    return {
+        "status": "COMPLETED",
+        "conversation_id": conv.id,
+        "topic": conv.topic,
+        "conversation_mode": conversation_mode,
+        "peer": format_peer_summary(peer) if peer else None,
+    }
+
+
 async def accept_match(
     redis: Redis,
     db: Session,
     user_id: str,
     match_id: str,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Record acceptance from user_id. If both accept, complete the match."""
+    """Record acceptance from user_id. If both accept, complete the match atomically."""
     raw_match = await redis.hgetall(_match_key(match_id))
     match_topic: Optional[str] = None
     match_mode: Optional[str] = None
     conversation_mode: str = "text_chat"
+    expires_dt: Optional[datetime] = None
+
+    db_match = db.execute(select(MatchRequest).where(MatchRequest.id == match_id)).scalar_one_or_none()
+
     if not raw_match:
-        # Check database
-        db_match = db.execute(select(MatchRequest).where(MatchRequest.id == match_id)).scalar_one_or_none()
         if not db_match:
             return False, "Match proposal not found.", {}
-        if db_match.status != "MATCH_FOUND":
-            return False, f"Match proposal is no longer active (status: {db_match.status}).", {}
         u1_id = db_match.user1_id
         u2_id = db_match.user2_id
         match_mode = db_match.mode
+        expires_dt = db_match.expires_at
+        if expires_dt and expires_dt.tzinfo is None:
+            expires_dt = expires_dt.replace(tzinfo=timezone.utc)
+        if user_id not in (u1_id, u2_id):
+            return False, "You are not a participant in this match.", {}
+        if db_match.status == "COMPLETED" and u1_id and u2_id:
+            existing_info = await _load_completed_result_for_caller(
+                redis, db, match_id, user_id, u1_id, u2_id, conversation_mode
+            )
+            if existing_info:
+                return True, "", existing_info
+        if db_match.status != "MATCH_FOUND":
+            return False, f"Match proposal is no longer active (status: {db_match.status}).", {}
     else:
         match_dict = _decode_redis_hash(raw_match)
         u1_id = match_dict.get("user1_id")
@@ -585,21 +714,48 @@ async def accept_match(
         match_topic = match_dict.get("topic") or None
         match_mode = match_dict.get("mode") or None
         conversation_mode = match_dict.get("conversation_mode") or "text_chat"
+        expires_dt = _parse_iso_dt(match_dict.get("expires_at"))
 
-    if user_id not in (u1_id, u2_id):
-        return False, "You are not a participant in this match.", {}
+        if user_id not in (u1_id, u2_id):
+            return False, "You are not a participant in this match.", {}
+
+        if db_match and db_match.status == "COMPLETED" and u1_id and u2_id:
+            existing_info = await _load_completed_result_for_caller(
+                redis, db, match_id, user_id, u1_id, u2_id, conversation_mode
+            )
+            if existing_info:
+                return True, "", existing_info
+        if db_match and db_match.status not in ("MATCH_FOUND", "COMPLETED"):
+            return False, f"Match proposal is no longer active (status: {db_match.status}).", {}
+
+    if expires_dt is not None and expires_dt <= datetime.now(timezone.utc):
+        await expire_match(redis, db, match_id)
+        return False, "Match proposal has expired.", {}
 
     peer_id = u2_id if user_id == u1_id else u1_id
 
-    # Record acceptance in Redis set
+    # Record acceptance in Redis set AND DB so both stores stay consistent
     await redis.sadd(_match_accepted_key(match_id), user_id)
     await redis.expire(_match_accepted_key(match_id), RESERVATION_TTL_SECONDS)
+
+    if db_match:
+        if user_id == u1_id and not db_match.user1_accepted:
+            db_match.user1_accepted = True
+            db.commit()
+        elif user_id == u2_id and not db_match.user2_accepted:
+            db_match.user2_accepted = True
+            db.commit()
 
     accepted_members = await redis.smembers(_match_accepted_key(match_id))
     acc_set = {
         m.decode("utf-8") if isinstance(m, bytes) else str(m)
         for m in accepted_members
     }
+    if db_match:
+        if db_match.user1_accepted:
+            acc_set.add(u1_id)
+        if db_match.user2_accepted:
+            acc_set.add(u2_id)
 
     # Notify users about single acceptance
     await publish_to_user(
@@ -614,103 +770,140 @@ async def accept_match(
             {"type": "matching.peer_accepted", "match_id": match_id, "user_id": user_id},
         )
 
-    # If both users have accepted: COMPLETE MATCH
+    # If both users have accepted: COMPLETE MATCH ATOMICALLY
     if u1_id in acc_set and u2_id in acc_set:
-        now = datetime.now(timezone.utc)
-        db_match = db.execute(select(MatchRequest).where(MatchRequest.id == match_id)).scalar_one_or_none()
-        if db_match:
-            db_match.status = "COMPLETED"
-            db_match.user1_accepted = True
-            db_match.user2_accepted = True
-            db_match.completed_at = now
+        lock_acquired = await redis.set(_match_lock_key(match_id), user_id, nx=True, ex=15)
+        if not lock_acquired:
+            # Concurrent worker is completing the match — wait briefly and return its exact result
+            for _ in range(25):
+                await asyncio.sleep(0.04)
+                db.expire_all()
+                completed_info = await _load_completed_result_for_caller(
+                    redis, db, match_id, user_id, u1_id, u2_id, conversation_mode
+                )
+                if completed_info:
+                    return True, "", completed_info
+            return False, "Match completion in progress. Please retry.", {}
 
-        # Create or fetch ACTIVE conversation (never reuse an ended conversation)
-        conv = db.execute(
-            select(Conversation).where(
-                Conversation.status == "active",
-                or_(
-                    (Conversation.participant_a == u1_id) & (Conversation.participant_b == u2_id),
-                    (Conversation.participant_a == u2_id) & (Conversation.participant_b == u1_id),
+        try:
+            db.expire_all()
+            db_match = db.execute(select(MatchRequest).where(MatchRequest.id == match_id)).scalar_one_or_none()
+            if db_match and db_match.status == "COMPLETED":
+                existing_info = await _load_completed_result_for_caller(
+                    redis, db, match_id, user_id, u1_id, u2_id, conversation_mode
+                )
+                if existing_info:
+                    return True, "", existing_info
+
+            now = datetime.now(timezone.utc)
+            if db_match:
+                db_match.status = "COMPLETED"
+                db_match.user1_accepted = True
+                db_match.user2_accepted = True
+                db_match.completed_at = now
+
+            # Create or fetch ACTIVE conversation (never reuse an ended conversation)
+            conv = db.execute(
+                select(Conversation).where(
+                    Conversation.status == "active",
+                    or_(
+                        (Conversation.participant_a == u1_id) & (Conversation.participant_b == u2_id),
+                        (Conversation.participant_a == u2_id) & (Conversation.participant_b == u1_id),
+                    ),
+                )
+            ).scalars().first()
+
+            if not conv:
+                conv = Conversation(
+                    id=str(uuid.uuid4()),
+                    participant_a=u1_id,
+                    participant_b=u2_id,
+                    topic=match_topic,
+                    matching_mode=match_mode or (db_match.mode if db_match else None),
+                    status="active",
+                )
+                db.add(conv)
+
+            db.commit()
+
+            # Update presences to IN_CONVERSATION
+            await set_presence_validated(redis, u1_id, PresenceStatus.IN_CONVERSATION, allow_backend_only=True)
+            await set_presence_validated(redis, u2_id, PresenceStatus.IN_CONVERSATION, allow_backend_only=True)
+
+            # Publish completion to both participants
+            u1_user = (
+                db.execute(
+                    select(User)
+                    .options(joinedload(User.interests), joinedload(User.languages), joinedload(User.skills))
+                    .where(User.id == u1_id)
+                )
+                .unique()
+                .scalar_one_or_none()
+            )
+            u2_user = (
+                db.execute(
+                    select(User)
+                    .options(joinedload(User.interests), joinedload(User.languages), joinedload(User.skills))
+                    .where(User.id == u2_id)
+                )
+                .unique()
+                .scalar_one_or_none()
+            )
+
+            u1_payload = {
+                "type": "matching.completed",
+                "match_id": match_id,
+                "conversation_id": conv.id,
+                "topic": conv.topic,
+                "conversation_mode": conversation_mode,
+                "peer": format_peer_summary(u2_user) if u2_user else None,
+            }
+            u2_payload = {
+                "type": "matching.completed",
+                "match_id": match_id,
+                "conversation_id": conv.id,
+                "topic": conv.topic,
+                "conversation_mode": conversation_mode,
+                "peer": format_peer_summary(u1_user) if u1_user else None,
+            }
+
+            # Store completed state BEFORE releasing reservations so polling never hits an IDLE gap
+            await redis.set(_completed_key(u1_id), json.dumps(u1_payload, default=str), ex=60)
+            await redis.set(_completed_key(u2_id), json.dumps(u2_payload, default=str), ex=60)
+            await redis.set(
+                _match_result_key(match_id),
+                json.dumps(
+                    {
+                        "conversation_id": conv.id,
+                        "topic": conv.topic,
+                        "conversation_mode": conversation_mode,
+                    },
+                    default=str,
                 ),
+                ex=120,
             )
-        ).scalars().first()
 
-        if not conv:
-            conv = Conversation(
-                id=str(uuid.uuid4()),
-                participant_a=u1_id,
-                participant_b=u2_id,
-                topic=match_topic,
-                matching_mode=match_mode or (db_match.mode if db_match else None),
-                status="active",
-            )
-            db.add(conv)
+            # Release reservations and matching keys
+            await redis.delete(_reserved_key(u1_id))
+            await redis.delete(_reserved_key(u2_id))
+            await redis.delete(_user_req_key(u1_id))
+            await redis.delete(_user_req_key(u2_id))
+            await redis.delete(_match_key(match_id))
+            await redis.delete(_match_accepted_key(match_id))
 
-        db.commit()
+            await publish_to_user(redis, u1_id, u1_payload)
+            await publish_to_user(redis, u2_id, u2_payload)
 
-        # Update presences to IN_CONVERSATION
-        await set_presence_validated(redis, u1_id, PresenceStatus.IN_CONVERSATION, allow_backend_only=True)
-        await set_presence_validated(redis, u2_id, PresenceStatus.IN_CONVERSATION, allow_backend_only=True)
-
-        # Release reservations and matching keys
-        await redis.delete(_reserved_key(u1_id))
-        await redis.delete(_reserved_key(u2_id))
-        await redis.delete(_user_req_key(u1_id))
-        await redis.delete(_user_req_key(u2_id))
-        await redis.delete(_match_key(match_id))
-        await redis.delete(_match_accepted_key(match_id))
-
-        # Publish completion to both participants
-        u1_user = (
-            db.execute(
-                select(User)
-                .options(joinedload(User.interests), joinedload(User.languages), joinedload(User.skills))
-                .where(User.id == u1_id)
-            )
-            .unique()
-            .scalar_one_or_none()
-        )
-        u2_user = (
-            db.execute(
-                select(User)
-                .options(joinedload(User.interests), joinedload(User.languages), joinedload(User.skills))
-                .where(User.id == u2_id)
-            )
-            .unique()
-            .scalar_one_or_none()
-        )
-
-        u1_payload = {
-            "type": "matching.completed",
-            "match_id": match_id,
-            "conversation_id": conv.id,
-            "topic": conv.topic,
-            "conversation_mode": conversation_mode,
-            "peer": format_peer_summary(u2_user) if u2_user else None,
-        }
-        u2_payload = {
-            "type": "matching.completed",
-            "match_id": match_id,
-            "conversation_id": conv.id,
-            "topic": conv.topic,
-            "conversation_mode": conversation_mode,
-            "peer": format_peer_summary(u1_user) if u1_user else None,
-        }
-
-        await redis.set(_completed_key(u1_id), json.dumps(u1_payload, default=str), ex=60)
-        await redis.set(_completed_key(u2_id), json.dumps(u2_payload, default=str), ex=60)
-
-        await publish_to_user(redis, u1_id, u1_payload)
-        await publish_to_user(redis, u2_id, u2_payload)
-
-        peer_for_caller = u2_payload["peer"] if user_id == u1_id else u1_payload["peer"]
-        return True, "", {
-            "status": "COMPLETED",
-            "conversation_id": conv.id,
-            "topic": conv.topic,
-            "conversation_mode": conversation_mode,
-            "peer": peer_for_caller,
-        }
+            peer_for_caller = u2_payload["peer"] if user_id == u1_id else u1_payload["peer"]
+            return True, "", {
+                "status": "COMPLETED",
+                "conversation_id": conv.id,
+                "topic": conv.topic,
+                "conversation_mode": conversation_mode,
+                "peer": peer_for_caller,
+            }
+        finally:
+            await redis.delete(_match_lock_key(match_id))
 
     return True, "", {
         "status": "ACCEPTED",
@@ -755,6 +948,13 @@ async def reject_match(
         return False, "Match not found."
 
     peer_id = u2_id if user_id == u1_id else u1_id
+
+    # Write short-lived outcome for peer before clearing reservations
+    await redis.set(
+        _outcome_key(peer_id),
+        json.dumps({"status": "REJECTED", "match_id": match_id}),
+        ex=20,
+    )
 
     # Clean reservations
     await redis.delete(_reserved_key(u1_id))
@@ -806,6 +1006,8 @@ async def expire_match(
 
     db_match = db.execute(select(MatchRequest).where(MatchRequest.id == match_id)).scalar_one_or_none()
     if db_match:
+        if db_match.status != "MATCH_FOUND":
+            return
         u1_id = u1_id or db_match.user1_id
         u2_id = u2_id or db_match.user2_id
         db_match.status = "EXPIRED"
@@ -813,13 +1015,16 @@ async def expire_match(
         db.commit()
 
     from app.services.presence_service import set_presence
+    expired_payload = json.dumps({"status": "EXPIRED", "match_id": match_id})
     if u1_id:
+        await redis.set(_outcome_key(u1_id), expired_payload, ex=20)
         await redis.delete(_reserved_key(u1_id))
         await redis.delete(_user_req_key(u1_id))
         await set_presence(redis, u1_id, PresenceStatus.AVAILABLE)
         await publish_to_user(redis, u1_id, {"type": "matching.expired", "match_id": match_id})
 
     if u2_id:
+        await redis.set(_outcome_key(u2_id), expired_payload, ex=20)
         await redis.delete(_reserved_key(u2_id))
         await redis.delete(_user_req_key(u2_id))
         await set_presence(redis, u2_id, PresenceStatus.AVAILABLE)

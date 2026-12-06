@@ -568,3 +568,118 @@ test('requestUserMediaForMode falls back to basic constraints on Overconstrained
     }
   }
 });
+
+test('extractAcceptCompletionPayload unwraps MatchActionResponse and normalizeMatchingWsEvent maps backend events', () => {
+  // First user accepts -> waiting on peer (no conversation_id yet)
+  const waiting = matchingSvc.extractAcceptCompletionPayload({
+    success: true,
+    status: 'ACCEPTED',
+    data: { status: 'ACCEPTED', awaiting_peer: true },
+  });
+  assert.equal(waiting, null);
+
+  // Second user accepts -> MatchActionResponse wraps completion payload inside `data`
+  for (const mode of ['text_chat', 'audio_call', 'video_call'] as const) {
+    const completed = matchingSvc.extractAcceptCompletionPayload({
+      success: true,
+      status: 'COMPLETED',
+      message: 'Match proposal accepted.',
+      data: {
+        status: 'COMPLETED',
+        conversation_id: `conv-${mode}`,
+        conversation_mode: mode,
+        topic: 'Systems Design',
+        peer: { id: 'peer-2', displayName: 'Peer Two' },
+      },
+    });
+    assert.ok(completed);
+    assert.equal(completed.conversation_id, `conv-${mode}`);
+    assert.equal(completed.conversation_mode, mode);
+  }
+
+  // Backend dot-delimited WS events normalize cleanly
+  assert.equal(matchingSvc.normalizeMatchingWsEvent({ type: 'matching.found', match_id: 'm1' })?.type, 'match_found');
+  assert.equal(matchingSvc.normalizeMatchingWsEvent({ type: 'matching.accepted', match_id: 'm1' })?.type, 'self_accepted');
+  assert.equal(matchingSvc.normalizeMatchingWsEvent({ type: 'matching.peer_accepted', match_id: 'm1' })?.type, 'peer_accepted');
+  assert.equal(matchingSvc.normalizeMatchingWsEvent({ type: 'matching.completed', conversation_id: 'c1', conversation_mode: 'video_call' })?.type, 'match_confirmed');
+  assert.equal(matchingSvc.normalizeMatchingWsEvent({ type: 'matching.expired', match_id: 'm1' })?.type, 'match_expired');
+  assert.equal(matchingSvc.normalizeMatchingWsEvent({ type: 'matching.rejected', match_id: 'm1' })?.type, 'match_rejected');
+  const snap = matchingSvc.normalizeMatchingWsEvent({ type: 'matching.status', data: { status: 'COMPLETED', conversation_id: 'c1' } });
+  assert.equal(snap?.type, 'matching_status');
+  assert.equal(snap?.data?.status, 'COMPLETED');
+});
+
+test('matchingWs uses fresh single-use tickets on every connect/reconnect and emits initial connection state', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWs = (globalThis as { WebSocket?: unknown }).WebSocket;
+  let ticketCounter = 0;
+  const openedUrls: string[] = [];
+  const sockets: Array<{ readyState: number; onopen: (() => void) | null; onclose: (() => void) | null; onmessage: ((ev: { data: string }) => void) | null; close: () => void; send: () => void }> = [];
+
+  class MockWebSocket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    public readyState = MockWebSocket.CONNECTING;
+    public onopen: (() => void) | null = null;
+    public onclose: (() => void) | null = null;
+    public onmessage: ((ev: { data: string }) => void) | null = null;
+    public onerror: (() => void) | null = null;
+    constructor(url: string) {
+      openedUrls.push(url);
+      sockets.push(this);
+    }
+    send() {}
+    close() {
+      this.readyState = MockWebSocket.CLOSED;
+    }
+  }
+
+  (globalThis as { WebSocket?: unknown }).WebSocket = MockWebSocket;
+  globalThis.fetch = (async () => {
+    ticketCounter += 1;
+    return new Response(JSON.stringify({ ticket: `single-use-ticket-${ticketCounter}`, expires_in: 30 }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    authApi.setAccessToken(makeFakeJwt(900, 'user-ws'));
+    await matchingSvc.matchingWs.connect();
+    assert.equal(openedUrls.length, 1);
+    assert.match(openedUrls[0], /\?ticket=single-use-ticket-1$/);
+    assert.doesNotMatch(openedUrls[0], /token=/);
+
+    sockets[0].readyState = MockWebSocket.OPEN;
+    sockets[0].onopen?.();
+    assert.equal(matchingSvc.matchingWs.isConnected(), true);
+
+    // Late listener immediately receives true (prevents stuck "Reconnecting" badge)
+    let lateState = false;
+    const unsub = matchingSvc.matchingWs.onConnectionChange((c) => {
+      lateState = c;
+    });
+    assert.equal(lateState, true);
+    unsub();
+
+    // Emit backend matching.completed event -> listener receives normalized match_confirmed
+    let receivedType = '';
+    const unsubEvt = matchingSvc.matchingWs.onEvent((ev) => {
+      receivedType = ev.type;
+    });
+    sockets[0].onmessage?.({ data: JSON.stringify({ type: 'matching.completed', conversation_id: 'conv-audio', conversation_mode: 'audio_call' }) });
+    assert.equal(receivedType, 'match_confirmed');
+    unsubEvt();
+
+    // Simulate abnormal disconnect -> reconnect obtains fresh ticket-2
+    sockets[0].readyState = MockWebSocket.CLOSED;
+    sockets[0].onclose?.();
+    await new Promise((r) => setTimeout(r, 1100));
+    assert.equal(openedUrls.length, 2);
+    assert.match(openedUrls[1], /\?ticket=single-use-ticket-2$/);
+  } finally {
+    matchingSvc.matchingWs.disconnect();
+    globalThis.fetch = originalFetch;
+    (globalThis as { WebSocket?: unknown }).WebSocket = originalWs;
+    authApi.setAccessToken(null);
+  }
+});

@@ -21,7 +21,7 @@ TICKET_TTL_SECONDS = 30  # Ticket expires after 30 seconds if unused
 
 
 @router.post("/ticket", summary="Obtain a short-lived WebSocket ticket")
-@limiter.limit("60/minute")
+@limiter.limit("120/minute")
 async def create_ws_ticket(
     request: Request,
     current_user: User = Depends(get_current_user),

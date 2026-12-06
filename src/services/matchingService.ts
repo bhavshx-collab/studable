@@ -145,6 +145,57 @@ export async function getMatchHistory(limit = 20, offset = 0): Promise<any> {
   }
 }
 
+/**
+ * Extract completed conversation payload from either MatchActionResponse (`data.conversation_id`)
+ * or a flat completion payload (`conversation_id`). Returns null when waiting on peer.
+ */
+export function extractAcceptCompletionPayload(res: any): any | null {
+  if (!res || typeof res !== 'object') return null;
+  const candidate = res.data && typeof res.data === 'object' ? res.data : res;
+  const convId = candidate.conversation_id || candidate.conversationId;
+  if (!convId) return null;
+  if (candidate.status && candidate.status !== 'COMPLETED' && candidate.status !== 'ACCEPTED') {
+    return null;
+  }
+  return candidate;
+}
+
+/**
+ * Normalize backend WebSocket matching events (`matching.*`) and legacy aliases
+ * into canonical frontend matching event objects.
+ */
+export function normalizeMatchingWsEvent(raw: any): any | null {
+  if (!raw || typeof raw !== 'object' || typeof raw.type !== 'string') return null;
+  switch (raw.type) {
+    case 'matching.status':
+      return { type: 'matching_status', data: raw.data, user_id: raw.user_id };
+    case 'matching.queued':
+      return { ...raw, type: 'matching_queued' };
+    case 'matching.found':
+    case 'match_found':
+      return { ...raw, type: 'match_found' };
+    case 'matching.accepted':
+      return { ...raw, type: 'self_accepted' };
+    case 'matching.peer_accepted':
+    case 'peer_accepted':
+      return { ...raw, type: 'peer_accepted' };
+    case 'matching.completed':
+    case 'match_confirmed':
+      return { ...raw, type: 'match_confirmed' };
+    case 'matching.rejected':
+    case 'match_rejected':
+      return { ...raw, type: 'match_rejected' };
+    case 'matching.cancelled':
+    case 'match_cancelled':
+      return { ...raw, type: 'match_cancelled' };
+    case 'matching.expired':
+    case 'match_expired':
+      return { ...raw, type: 'match_expired' };
+    default:
+      return raw;
+  }
+}
+
 // ── WebSocket Matching Client ─────────────────────────────────────────────────
 
 export type MatchingEventListener = (event: any) => void;
@@ -160,13 +211,17 @@ class MatchingWebSocketManager {
   private listeners: Set<MatchingEventListener> = new Set();
   private connectionListeners: Set<MatchingConnectionListener> = new Set();
 
+  public isConnected(): boolean {
+    return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
+  }
+
   public async connect(): Promise<void> {
-    if (
-      this.isConnecting ||
-      (this.ws &&
-        (this.ws.readyState === WebSocket.OPEN ||
-          this.ws.readyState === WebSocket.CONNECTING))
-    ) {
+    if (this.isConnecting) return;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.notifyConnection(true);
+      return;
+    }
+    if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
       return;
     }
 
@@ -196,6 +251,10 @@ class MatchingWebSocketManager {
       this.ws.onopen = () => {
         this.isConnecting = false;
         this.reconnectAttempts = 0;
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
         this.startHeartbeat();
         this.notifyConnection(true);
       };
@@ -203,7 +262,10 @@ class MatchingWebSocketManager {
       this.ws.onmessage = (event: MessageEvent) => {
         try {
           const data = JSON.parse(event.data);
-          this.emit(data);
+          const normalized = normalizeMatchingWsEvent(data);
+          if (normalized) {
+            this.emit(normalized);
+          }
         } catch {
           // Ignore invalid frames
         }
@@ -275,6 +337,11 @@ class MatchingWebSocketManager {
 
   public onConnectionChange(listener: MatchingConnectionListener): () => void {
     this.connectionListeners.add(listener);
+    try {
+      listener(this.isConnected());
+    } catch {
+      // Listener error swallowed
+    }
     return () => this.connectionListeners.delete(listener);
   }
 
