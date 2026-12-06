@@ -215,6 +215,17 @@ class MatchingWebSocketManager {
     return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
   }
 
+  public reconnectNow(): void {
+    if (this.isExplicitlyClosed || this.isConnected() || this.isConnecting) return;
+    if (this.ws && this.ws.readyState === WebSocket.CONNECTING) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempts = 0;
+    void this.connect();
+  }
+
   public async connect(): Promise<void> {
     if (this.isConnecting) return;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {

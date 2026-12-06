@@ -326,3 +326,110 @@ async def test_match_expiration_resets_cleanly_and_does_not_overwrite_completed(
     assert db.get(MatchRequest, mid2).status == "COMPLETED"
     st3 = await get_match_status(fake_redis, db, u3.id)
     assert st3["status"] == "COMPLETED"
+
+
+@pytest.mark.asyncio
+async def test_stale_reserved_key_and_evicted_redis_recover_from_postgres(
+    fake_redis, db: Session
+):
+    u1 = _make_user(db, "rec_u1")
+    u2 = _make_user(db, "rec_u2")
+    await set_presence(fake_redis, u1.id, PresenceStatus.AVAILABLE)
+    await set_presence(fake_redis, u2.id, PresenceStatus.AVAILABLE)
+    await join_queue(fake_redis, db, u1.id, "random", conversation_mode="video_call", confirm_adult=True)
+    await join_queue(fake_redis, db, u2.id, "random", conversation_mode="video_call", confirm_adult=True)
+
+    match_id = await propose_match(fake_redis, db, u1, u2, mode="random")
+    assert match_id
+
+    # Attempting a second concurrent propose_match for already-reserved user returns "" cleanly
+    u3 = _make_user(db, "rec_u3")
+    dup_mid = await propose_match(fake_redis, db, u1, u3, mode="random")
+    assert dup_mid == ""
+
+    await accept_match(fake_redis, db, u1.id, match_id)
+    ok2, _, info2 = await accept_match(fake_redis, db, u2.id, match_id)
+    assert ok2 is True and info2["status"] == "COMPLETED"
+
+    # 1. Simulate stale Redis reservation left behind while DB is COMPLETED
+    await fake_redis.delete(f"matching:completed:{u1.id}")
+    await fake_redis.set(f"matching:reserved:{u1.id}", match_id, ex=30)
+    await fake_redis.hset(
+        f"matching:match:{match_id}",
+        mapping={
+            "id": match_id,
+            "user1_id": u1.id,
+            "user2_id": u2.id,
+            "mode": "random",
+            "status": "MATCH_FOUND",
+            "conversation_mode": "video_call",
+        },
+    )
+    st_stale = await get_match_status(fake_redis, db, u1.id)
+    assert st_stale["status"] == "COMPLETED"
+    assert st_stale["conversation_id"] == info2["conversation_id"]
+    assert st_stale["conversation_mode"] == "video_call"
+
+    # 2. Simulate complete Redis eviction of _completed_key -> recovers from PostgreSQL
+    await fake_redis.delete(f"matching:completed:{u1.id}")
+    await fake_redis.delete(f"matching:reserved:{u1.id}")
+    st_db_fallback = await get_match_status(fake_redis, db, u1.id)
+    assert st_db_fallback["status"] == "COMPLETED"
+    assert st_db_fallback["conversation_id"] == info2["conversation_id"]
+    assert st_db_fallback["conversation_mode"] == "video_call"
+
+
+@pytest.mark.asyncio
+async def test_cross_worker_tcp_redis_state_and_authoritative_recovery(db: Session):
+    import socket
+    import threading
+    import redis.asyncio as aioredis
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    server = fakeredis.TcpFakeServer(("127.0.0.1", port))
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+
+    url = f"redis://127.0.0.1:{port}/0"
+    r_worker1 = aioredis.Redis.from_url(url, decode_responses=True)
+    r_worker2 = aioredis.Redis.from_url(url, decode_responses=True)
+    try:
+        u1 = _make_user(db, "tcp_u1")
+        u2 = _make_user(db, "tcp_u2")
+        await set_presence(r_worker1, u1.id, PresenceStatus.AVAILABLE)
+        await set_presence(r_worker1, u2.id, PresenceStatus.AVAILABLE)
+        await join_queue(r_worker1, db, u1.id, "random", conversation_mode="audio_call", confirm_adult=True)
+        await join_queue(r_worker2, db, u2.id, "random", conversation_mode="audio_call", confirm_adult=True)
+
+        match_id = await propose_match(r_worker1, db, u1, u2, mode="random")
+        assert match_id
+
+        # Worker 1 records acceptance from u1 over TCP Redis
+        ok1, err1, info1 = await accept_match(r_worker1, db, u1.id, match_id)
+        assert ok1 is True, err1
+        assert info1["status"] == "ACCEPTED"
+
+        # Worker 2 polls u2 state and accepts over a separate TCP Redis connection
+        st2 = await get_match_status(r_worker2, db, u2.id)
+        assert st2["status"] == "MATCH_FOUND"
+        assert st2["peer_accepted"] is True
+        assert st2["conversation_mode"] == "audio_call"
+
+        ok2, err2, info2 = await accept_match(r_worker2, db, u2.id, match_id)
+        assert ok2 is True, err2
+        assert info2["status"] == "COMPLETED"
+        assert info2["conversation_mode"] == "audio_call"
+
+        # Worker 1 polls u1 state -> immediately gets identical COMPLETED conversation_id
+        st1_done = await get_match_status(r_worker1, db, u1.id)
+        assert st1_done["status"] == "COMPLETED"
+        assert st1_done["conversation_id"] == info2["conversation_id"]
+        assert st1_done["conversation_mode"] == "audio_call"
+    finally:
+        await r_worker1.aclose()
+        await r_worker2.aclose()
+        server.shutdown()
+        server.server_close()

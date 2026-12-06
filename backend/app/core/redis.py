@@ -28,8 +28,11 @@ def get_redis_pool() -> aioredis.ConnectionPool:
     if _pool is None:
         _pool = aioredis.ConnectionPool.from_url(
             settings.REDIS_URL,
-            max_connections=20,
+            max_connections=100,
             decode_responses=True,
+            socket_keepalive=True,
+            health_check_interval=30,
+            retry_on_timeout=True,
         )
     return _pool
 

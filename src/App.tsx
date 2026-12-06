@@ -1105,6 +1105,7 @@ function AppRoutes() {
             webrtcConfigLoading={webrtcConfigLoading}
             isAdultVerified={currentUser.isAdultVerified}
             isMinor={currentUser.isMinor}
+            inActiveSession={Boolean(activeCall)}
             autoSearchRequest={autoSearchRequest}
             onEnterChat={handleEnterMatchedChat}
           />

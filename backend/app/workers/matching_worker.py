@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import time
 from datetime import datetime, timezone
 
@@ -37,7 +38,7 @@ from app.services.presence_service import PresenceStatus, get_presence
 logger = logging.getLogger(__name__)
 
 WORKER_LOCK_KEY = "matching:worker:lock"
-WORKER_LOCK_TTL = 4
+WORKER_LOCK_TTL = 15
 
 
 async def _get_conversation_mode(redis: Redis, user_id: str) -> str:
@@ -108,8 +109,8 @@ async def run_matching_cycle(redis: Redis, db: Session) -> int:
                             continue  # Incompatible conversation modes
                         # Atomically remove both from queue
                         await redis.zrem(QUEUE_RANDOM, u1_id, u2_id)
-                        await propose_match(redis, db, u1, u2, mode="random")
-                        matches_formed += 1
+                        if await propose_match(redis, db, u1, u2, mode="random"):
+                            matches_formed += 1
                         matched = True
                         uids.pop(j)
                         break
@@ -182,10 +183,10 @@ async def run_matching_cycle(redis: Redis, db: Session) -> int:
                     continue  # Incompatible conversation modes
                 # Form match
                 await redis.zrem(QUEUE_INTEREST, u1.id, u2.id)
-                await propose_match(redis, db, u1, u2, mode="interest", score=score)
-                matched_uids.add(u1.id)
-                matched_uids.add(u2.id)
-                matches_formed += 1
+                if await propose_match(redis, db, u1, u2, mode="interest", score=score):
+                    matched_uids.add(u1.id)
+                    matched_uids.add(u2.id)
+                    matches_formed += 1
     except Exception as exc:
         logger.error("Error processing interest matching queue: %s", exc)
 
@@ -213,7 +214,8 @@ async def matching_worker_loop(redis: Redis, interval: float = 2.0) -> None:
     while True:
         try:
             # Distributed lock: only one worker evaluates matching queues across processes
-            acquired = await redis.set(WORKER_LOCK_KEY, "locked", nx=True, ex=WORKER_LOCK_TTL)
+            lock_token = secrets.token_hex(16)
+            acquired = await redis.set(WORKER_LOCK_KEY, lock_token, nx=True, ex=WORKER_LOCK_TTL)
             if acquired:
                 try:
                     db = SessionLocal()
@@ -222,8 +224,12 @@ async def matching_worker_loop(redis: Redis, interval: float = 2.0) -> None:
                     finally:
                         db.close()
                 finally:
-                    # Release lock early if still matching
-                    await redis.delete(WORKER_LOCK_KEY)
+                    # Only release lock if still owned by this worker cycle
+                    current_holder = await redis.get(WORKER_LOCK_KEY)
+                    if isinstance(current_holder, bytes):
+                        current_holder = current_holder.decode("utf-8")
+                    if current_holder == lock_token:
+                        await redis.delete(WORKER_LOCK_KEY)
         except asyncio.CancelledError:
             logger.info("Matching background worker stopping...")
             break

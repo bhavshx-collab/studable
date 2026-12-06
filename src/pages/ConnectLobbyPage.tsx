@@ -60,6 +60,7 @@ interface ConnectLobbyPageProps {
   webrtcConfigLoading: boolean;
   isAdultVerified?: boolean;
   isMinor?: boolean;
+  inActiveSession?: boolean;
   autoSearchRequest?: AutoSearchRequest | null;
   onEnterChat: (
     peer: UserProfile,
@@ -97,6 +98,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   webrtcConfig,
   webrtcConfigLoading,
   isMinor = false,
+  inActiveSession = false,
   autoSearchRequest,
   onEnterChat,
 }) => {
@@ -142,12 +144,22 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   };
 
   const enteredConvRef = useRef<string | null>(null);
+  const enteredMatchRef = useRef<string | null>(null);
+  const inActiveSessionRef = useRef<boolean>(inActiveSession);
+  inActiveSessionRef.current = inActiveSession;
   const handledAutoSearchNonceRef = useRef<number | null>(null);
   const proposalRef = useRef<MatchProposal | null>(null);
   proposalRef.current = proposal;
   const lifecycleRef = useRef<MatchLifecycleState>('idle');
   lifecycleRef.current = lifecycle;
   const avEnabled = Boolean(webrtcConfig?.video_calling_enabled);
+
+  useEffect(() => {
+    if (!inActiveSession && lifecycle === 'idle' && !proposal) {
+      enteredConvRef.current = null;
+      enteredMatchRef.current = null;
+    }
+  }, [inActiveSession, lifecycle, proposal]);
 
   useEffect(() => {
     if (defaultTopic) {
@@ -165,8 +177,14 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   const handleSessionEntered = useCallback(
     (rawEvent: any) => {
       const convId = rawEvent.conversation_id || rawEvent.conversationId;
-      if (!convId || enteredConvRef.current === convId) return;
+      const matchId = rawEvent.match_id || rawEvent.matchId || proposalRef.current?.matchId || null;
+      if (!convId) return;
+      if (matchId && enteredMatchRef.current === matchId && enteredConvRef.current === convId) return;
+      if (!matchId && enteredConvRef.current === convId) return;
       enteredConvRef.current = convId;
+      if (matchId) {
+        enteredMatchRef.current = matchId;
+      }
 
       const currentProposal = proposalRef.current;
       const peerRaw = rawEvent.peer || currentProposal?.peer;
@@ -188,9 +206,15 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   const applyServerStatus = useCallback(
     (status: any) => {
       if (!status || !status.status) return;
+      if (inActiveSessionRef.current) return;
 
       if ((status.status === 'COMPLETED' || status.status === 'ACCEPTED') && status.conversation_id) {
         handleSessionEntered(status);
+        return;
+      }
+
+      const incomingMatchId = status.match_id || status.matchId;
+      if (incomingMatchId && enteredMatchRef.current === incomingMatchId) {
         return;
       }
 
@@ -298,6 +322,12 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         setProposal(mapped);
         setLifecycle('match_found');
       } else if (event.type === 'self_accepted') {
+        if (
+          inActiveSessionRef.current ||
+          (event.match_id && enteredMatchRef.current === event.match_id)
+        ) {
+          return;
+        }
         setProposal((prev) => (prev ? { ...prev, selfAccepted: true } : prev));
         setLifecycle('awaiting_peer_acceptance');
       } else if (event.type === 'peer_accepted') {
@@ -319,7 +349,26 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     };
   }, [syncFromServer]);
 
-  // Fallback polling while active
+  // Reconcile immediately when mobile browser wakes from background or regains network
+  useEffect(() => {
+    const handleResume = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      matchingWs.reconnectNow();
+      void syncFromServer();
+    };
+    window.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('pageshow', handleResume);
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleResume);
+    return () => {
+      window.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('online', handleResume);
+    };
+  }, [syncFromServer]);
+
+  // Fallback polling while active (faster during 30s mutual-acceptance window for mobile resilience)
   useEffect(() => {
     if (
       lifecycle !== 'queuing' &&
@@ -328,9 +377,10 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     ) {
       return;
     }
+    const pollMs = lifecycle === 'queuing' ? 2500 : 1500;
     const interval = setInterval(() => {
       void syncFromServer();
-    }, 3000);
+    }, pollMs);
     return () => clearInterval(interval);
   }, [lifecycle, syncFromServer]);
 
@@ -431,20 +481,26 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
 
   const handleAcceptProposal = async () => {
     if (!proposal) return;
+    const targetMatchId = proposal.matchId;
     setSubmitting(true);
     try {
-      const res = await acceptMatchProposal(proposal.matchId);
+      const res = await acceptMatchProposal(targetMatchId);
       const completedPayload = extractAcceptCompletionPayload(res);
       if (completedPayload) {
-        handleSessionEntered(completedPayload);
+        handleSessionEntered({ match_id: targetMatchId, ...completedPayload });
       } else {
-        setProposal((prev) => (prev ? { ...prev, selfAccepted: true } : prev));
+        if (enteredMatchRef.current === targetMatchId || inActiveSessionRef.current) {
+          return;
+        }
+        setProposal((prev) =>
+          prev && prev.matchId === targetMatchId ? { ...prev, selfAccepted: true } : prev
+        );
         setLifecycle('awaiting_peer_acceptance');
         void syncFromServer();
       }
     } catch (err) {
       await syncFromServer();
-      if (!enteredConvRef.current) {
+      if (enteredMatchRef.current !== targetMatchId && !inActiveSessionRef.current) {
         setErrorMsg(err instanceof Error ? err.message : 'Failed to confirm match.');
         setLifecycle('error');
       }
