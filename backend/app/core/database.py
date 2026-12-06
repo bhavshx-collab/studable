@@ -17,6 +17,7 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
+from app.core.security_audit import redact_url_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ def _init_engine():
 
     # If explicitly configured for SQLite
     if settings.DATABASE_URL.startswith("sqlite"):
-        logger.info("Using SQLite database: %s", settings.DATABASE_URL)
+        logger.info("Using SQLite database: %s", redact_url_credentials(settings.DATABASE_URL))
         eng = _create_sqlite_engine(settings.DATABASE_URL)
         import app.models  # noqa: F401
         Base.metadata.create_all(bind=eng)
@@ -74,7 +75,7 @@ def _init_engine():
     try:
         with pg_engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-        logger.info("Connected to primary PostgreSQL database at %s", settings.DATABASE_URL)
+        logger.info("Connected to primary PostgreSQL database at %s", redact_url_credentials(settings.DATABASE_URL))
         _is_fallback_sqlite = False
         return pg_engine
     except Exception as exc:  # pylint: disable=broad-except
@@ -82,7 +83,7 @@ def _init_engine():
             logger.warning(
                 "PostgreSQL is unreachable at %s (%s). "
                 "Activating local SQLite fallback (studable_dev.db) for development.",
-                settings.DATABASE_URL,
+                redact_url_credentials(settings.DATABASE_URL),
                 exc,
             )
             eng = _create_sqlite_engine("sqlite:///./studable_dev.db")

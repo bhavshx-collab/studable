@@ -182,10 +182,14 @@ class MatchingWebSocketManager {
         this.isConnecting = false;
         return;
       }
+      if (!ticket) {
+        this.isConnecting = false;
+        this.notifyConnection(false);
+        this.scheduleReconnect();
+        return;
+      }
 
-      const wsUrl = ticket
-        ? `${WS_BASE_URL}/api/v1/ws/matching?ticket=${encodeURIComponent(ticket)}`
-        : `${WS_BASE_URL}/api/v1/ws/matching?token=${encodeURIComponent(token)}`;
+      const wsUrl = `${WS_BASE_URL}/api/v1/ws/matching?ticket=${encodeURIComponent(ticket)}`;
 
       this.ws = new WebSocket(wsUrl);
 

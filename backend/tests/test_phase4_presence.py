@@ -469,22 +469,29 @@ class TestPresenceRestEndpoints:
 
 class TestPresenceWebSocket:
 
+    @staticmethod
+    def _ws_ticket(client, user_id: str) -> str:
+        token = create_access_token(subject=user_id)
+        res = client.post("/api/v1/ws/ticket", headers={"Authorization": f"Bearer {token}"})
+        assert res.status_code == 200
+        return res.json()["ticket"]
+
     def test_websocket_connect_invalid_token(self, client):
         with pytest.raises(Exception):
-            # Invalid token should cause close code 1008 — TestClient raises on disconnect
+            # Invalid/legacy token should cause close code 1008 — TestClient raises on disconnect
             with client.websocket_connect("/api/v1/ws/presence?token=not-a-jwt") as ws:
                 ws.receive_json()
 
     def test_websocket_connect_missing_token(self, client):
         with pytest.raises(Exception):
-            # Connecting without the required token parameter causes handshake rejection
+            # Connecting without the required ticket parameter causes handshake rejection
             with client.websocket_connect("/api/v1/ws/presence") as ws:
                 ws.receive_json()
 
     def test_websocket_connect_valid_token_receives_connected(self, client, db):
         user = make_user(db, "_ws1")
-        token = create_access_token(subject=str(user.id))
-        with client.websocket_connect(f"/api/v1/ws/presence?token={token}") as ws:
+        ticket = self._ws_ticket(client, str(user.id))
+        with client.websocket_connect(f"/api/v1/ws/presence?ticket={ticket}") as ws:
             msg = ws.receive_json()
             assert msg["type"] == "presence.connected"
             assert msg["user_id"] == str(user.id)
@@ -493,8 +500,8 @@ class TestPresenceWebSocket:
 
     def test_websocket_heartbeat_ack(self, client, db):
         user = make_user(db, "_ws2")
-        token = create_access_token(subject=str(user.id))
-        with client.websocket_connect(f"/api/v1/ws/presence?token={token}") as ws:
+        ticket = self._ws_ticket(client, str(user.id))
+        with client.websocket_connect(f"/api/v1/ws/presence?ticket={ticket}") as ws:
             ws.receive_json()  # presence.connected
             ws.send_json({"type": "heartbeat"})
             msg = ws.receive_json()
@@ -503,8 +510,8 @@ class TestPresenceWebSocket:
 
     def test_websocket_set_status_available(self, client, db):
         user = make_user(db, "_ws3")
-        token = create_access_token(subject=str(user.id))
-        with client.websocket_connect(f"/api/v1/ws/presence?token={token}") as ws:
+        ticket = self._ws_ticket(client, str(user.id))
+        with client.websocket_connect(f"/api/v1/ws/presence?ticket={ticket}") as ws:
             ws.receive_json()  # presence.connected (ONLINE)
             ws.send_json({"type": "set_status", "status": "AVAILABLE"})
             msg = ws.receive_json()
@@ -513,8 +520,8 @@ class TestPresenceWebSocket:
 
     def test_websocket_set_status_matching_rejected(self, client, db):
         user = make_user(db, "_ws4")
-        token = create_access_token(subject=str(user.id))
-        with client.websocket_connect(f"/api/v1/ws/presence?token={token}") as ws:
+        ticket = self._ws_ticket(client, str(user.id))
+        with client.websocket_connect(f"/api/v1/ws/presence?ticket={ticket}") as ws:
             ws.receive_json()  # presence.connected
             ws.send_json({"type": "set_status", "status": "MATCHING"})
             msg = ws.receive_json()
@@ -523,8 +530,8 @@ class TestPresenceWebSocket:
 
     def test_websocket_unknown_message_type(self, client, db):
         user = make_user(db, "_ws5")
-        token = create_access_token(subject=str(user.id))
-        with client.websocket_connect(f"/api/v1/ws/presence?token={token}") as ws:
+        ticket = self._ws_ticket(client, str(user.id))
+        with client.websocket_connect(f"/api/v1/ws/presence?ticket={ticket}") as ws:
             ws.receive_json()  # presence.connected
             ws.send_text('{"type": "fly_to_moon"}')
             msg = ws.receive_json()
@@ -533,8 +540,8 @@ class TestPresenceWebSocket:
 
     def test_websocket_invalid_json(self, client, db):
         user = make_user(db, "_ws6")
-        token = create_access_token(subject=str(user.id))
-        with client.websocket_connect(f"/api/v1/ws/presence?token={token}") as ws:
+        ticket = self._ws_ticket(client, str(user.id))
+        with client.websocket_connect(f"/api/v1/ws/presence?ticket={ticket}") as ws:
             ws.receive_json()  # presence.connected
             ws.send_text("not valid json {{{")
             msg = ws.receive_json()
@@ -543,8 +550,8 @@ class TestPresenceWebSocket:
 
     def test_websocket_set_status_busy(self, client, db):
         user = make_user(db, "_ws7")
-        token = create_access_token(subject=str(user.id))
-        with client.websocket_connect(f"/api/v1/ws/presence?token={token}") as ws:
+        ticket = self._ws_ticket(client, str(user.id))
+        with client.websocket_connect(f"/api/v1/ws/presence?ticket={ticket}") as ws:
             ws.receive_json()  # ONLINE
             # ONLINE → BUSY is valid
             ws.send_json({"type": "set_status", "status": "BUSY"})

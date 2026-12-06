@@ -54,14 +54,12 @@ export class SignalingService {
     this.isConnecting = true;
 
     const ticket = await getWsTicket();
-    if (!this.shouldReconnect) {
+    if (!this.shouldReconnect || !ticket) {
       this.isConnecting = false;
       return false;
     }
 
-    const url = ticket
-      ? `${WS_BASE_URL}/api/v1/ws/signaling?ticket=${encodeURIComponent(ticket)}`
-      : `${WS_BASE_URL}/api/v1/ws/signaling?token=${encodeURIComponent(token)}`;
+    const url = `${WS_BASE_URL}/api/v1/ws/signaling?ticket=${encodeURIComponent(ticket)}`;
 
     return new Promise((resolve) => {
       let settled = false;

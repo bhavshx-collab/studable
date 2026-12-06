@@ -143,10 +143,19 @@ class PresenceWebSocketManager {
         this.isConnecting = false;
         return;
       }
+      if (!ticket) {
+        this.isConnecting = false;
+        this.notifyConnection(false);
+        this.updateStatus('OFFLINE');
+        if (this.reconnectAttempts < this.maxReconnectAttempts) {
+          const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 15000);
+          this.reconnectAttempts += 1;
+          this.reconnectTimer = setTimeout(() => this.connect(), delay);
+        }
+        return;
+      }
 
-      const wsUrl = ticket
-        ? `${WS_BASE_URL}/api/v1/ws/presence?ticket=${encodeURIComponent(ticket)}`
-        : `${WS_BASE_URL}/api/v1/ws/presence?token=${encodeURIComponent(token)}`;
+      const wsUrl = `${WS_BASE_URL}/api/v1/ws/presence?ticket=${encodeURIComponent(ticket)}`;
 
       this.ws = new WebSocket(wsUrl);
 

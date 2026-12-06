@@ -156,8 +156,7 @@ async def _unregister_session(redis: Redis, user_id: str, conn_id: str) -> None:
 @router.websocket("/ws/signaling")
 async def signaling_websocket(
     websocket: WebSocket,
-    ticket: Optional[str] = Query(None),
-    token: Optional[str] = Query(None),
+    ticket: Optional[str] = Query(None, description="Short-lived single-use WS ticket"),
     redis: Redis = Depends(get_redis),
 ) -> None:
     """Authenticated WebRTC signaling WebSocket with Redis Pub/Sub fan-out."""
@@ -165,7 +164,7 @@ async def signaling_websocket(
         await websocket.close(code=1008, reason="Video calling is disabled")
         return
 
-    user_id = await authenticate_websocket(websocket, redis, ticket, token)
+    user_id = await authenticate_websocket(websocket, redis, ticket)
     if not user_id:
         return
 
@@ -222,6 +221,14 @@ async def signaling_websocket(
 
             await _refresh_lease(redis, user_id, conn_id)
 
+            if len(raw_msg.encode("utf-8")) > 65_536:
+                await websocket.send_json({
+                    "type": "error",
+                    "code": "PAYLOAD_TOO_LARGE",
+                    "detail": "Signaling frame exceeds maximum size.",
+                })
+                continue
+
             now = time.monotonic()
             if now - rate_window_start > _RATE_WINDOW_SEC:
                 rate_window_start = now
@@ -237,7 +244,9 @@ async def signaling_websocket(
 
             try:
                 msg = json.loads(raw_msg)
-            except json.JSONDecodeError:
+                if not isinstance(msg, dict):
+                    raise ValueError("JSON object required")
+            except (json.JSONDecodeError, ValueError):
                 await websocket.send_json({
                     "type": "error",
                     "code": "INVALID_JSON",
@@ -316,6 +325,31 @@ async def signaling_websocket(
 
             if msg_type in ("signal.offer", "signal.answer", "signal.ice_candidate"):
                 active_conversation_id = conversation_id
+
+            if msg_type in ("signal.offer", "signal.answer"):
+                sdp = msg.get("sdp")
+                if (
+                    not isinstance(sdp, dict)
+                    or not isinstance(sdp.get("type"), str)
+                    or not isinstance(sdp.get("sdp"), str)
+                    or len(sdp["sdp"]) > 32_768
+                ):
+                    await websocket.send_json({
+                        "type": "error",
+                        "code": "INVALID_SIGNAL_PAYLOAD",
+                        "detail": "Invalid SDP payload.",
+                    })
+                    continue
+
+            if msg_type == "signal.ice_candidate":
+                cand = msg.get("candidate")
+                if cand is not None and (not isinstance(cand, dict) or len(json.dumps(cand)) > 4096):
+                    await websocket.send_json({
+                        "type": "error",
+                        "code": "INVALID_SIGNAL_PAYLOAD",
+                        "detail": "Invalid ICE candidate payload.",
+                    })
+                    continue
 
             relay_payload: dict = {
                 "type": msg_type,

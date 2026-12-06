@@ -1,0 +1,87 @@
+name: Security Scanning
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  secret-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  backend-security:
+    name: Backend SAST, Dependency Audit & Security Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install backend dependencies and scanners
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt bandit pip-audit
+
+      - name: Run Bandit SAST (medium/high severity)
+        working-directory: backend
+        run: bandit -r app -ll
+
+      - name: Run pip-audit dependency vulnerability scan
+        working-directory: backend
+        run: pip-audit -r requirements.txt
+
+      - name: Run Phase 9 security regression suite
+        working-directory: backend
+        env:
+          ENVIRONMENT: testing
+          JWT_SECRET_KEY: ci-security-test-secret-key-min-32-chars!!
+        run: pytest tests/test_security_hardening.py -v
+
+  frontend-security:
+    name: Frontend Dependency & Type Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run npm audit
+        run: npm audit --audit-level=moderate
+
+      - name: TypeScript check and frontend unit tests
+        run: |
+          npm run lint
+          node --test tests/frontend_auth_messaging.test.mts

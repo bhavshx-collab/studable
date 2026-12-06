@@ -12,17 +12,17 @@ Endpoints:
   DELETE /api/v1/conversations/{id}               – end conversation
 """
 
-from __future__ import annotations
-
 from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import settings
 from app.core.dependencies import get_current_user, get_db
+from app.core.limiter import limiter
 from app.core.redis import get_redis
 from app.models.conversation import Conversation
 from app.models.message import Message
@@ -195,7 +195,9 @@ def get_messages(
 
 
 @router.post("/{conversation_id}/messages", status_code=status.HTTP_201_CREATED, summary="Send a message (REST)")
+@limiter.limit(settings.RATE_LIMIT_MESSAGING)
 async def send_message_rest(
+    request: Request,
     conversation_id: str,
     body: SendMessageRequest,
     current_user: User = Depends(get_current_user),

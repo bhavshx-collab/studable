@@ -126,10 +126,14 @@ class MessagingWebSocketManager {
         this.isConnecting = false;
         return;
       }
+      if (!ticket) {
+        this.cleanup();
+        this.notifyConnection(false);
+        this.scheduleReconnect();
+        return;
+      }
 
-      const wsUrl = ticket
-        ? `${WS_BASE_URL}/api/v1/ws/messaging?ticket=${encodeURIComponent(ticket)}`
-        : `${WS_BASE_URL}/api/v1/ws/messaging?token=${encodeURIComponent(token)}`;
+      const wsUrl = `${WS_BASE_URL}/api/v1/ws/messaging?ticket=${encodeURIComponent(ticket)}`;
 
       this.ws = new WebSocket(wsUrl);
 

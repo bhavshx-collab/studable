@@ -81,8 +81,9 @@ class Settings(BaseSettings):
     RATE_LIMIT_MESSAGING: str = "60/minute"
     RATE_LIMIT_DEFAULT: str = "120/minute"
 
-    # WebSocket Security
+    # WebSocket Security & Proxy Trust
     WS_MAX_CONNECTIONS_PER_USER: int = 5
+    TRUSTED_PROXY_IPS: str = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
 
     # ── WebRTC / Video Calling ───────────────────────────────────────────────
     # Default True once Phase 11 safety checks are active; set VIDEO_CALLING_ENABLED=false
@@ -102,10 +103,37 @@ class Settings(BaseSettings):
     @field_validator("JWT_SECRET_KEY", mode="before")
     @classmethod
     def ensure_jwt_secret(cls, value: str) -> str:
-        """In development, auto-generate a temporary secret if not set."""
-        if not value:
+        """
+        In development/testing, auto-generate an ephemeral secret if unset.
+        In production, fail closed if JWT_SECRET_KEY is missing, short, or weak.
+        """
+        env_name = os.environ.get("ENVIRONMENT", "development").lower()
+        is_prod = env_name == "production" or bool(os.environ.get("RAILWAY_ENVIRONMENT"))
+        cleaned = str(value).strip() if value else ""
+        if not cleaned:
+            if is_prod:
+                raise ValueError("JWT_SECRET_KEY must be set in production.")
             return secrets.token_hex(32)
-        return value
+        if is_prod:
+            if len(cleaned) < 32:
+                raise ValueError("JWT_SECRET_KEY must be at least 32 characters in production.")
+            weak_markers = ("replace_with", "changeme", "studable", "default", "secret_key", "test-secret")
+            if any(marker in cleaned.lower() for marker in weak_markers) or len(set(cleaned)) < 10:
+                raise ValueError("JWT_SECRET_KEY is too weak or uses a placeholder value.")
+        return cleaned
+
+    def validate_production_security(self) -> list[str]:
+        """Return list of production security configuration errors."""
+        issues: list[str] = []
+        if self.is_production:
+            raw_secret = os.environ.get("JWT_SECRET_KEY", "").strip()
+            if not raw_secret or len(raw_secret) < 32 or len(set(raw_secret)) < 10:
+                issues.append("JWT_SECRET_KEY environment variable is missing or insufficient in production.")
+            if "*" in self.CORS_ORIGINS:
+                issues.append("ALLOWED_ORIGINS contains wildcard '*' in production.")
+            if self.DEBUG:
+                issues.append("DEBUG is enabled in production.")
+        return issues
 
 
     @property

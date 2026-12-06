@@ -16,7 +16,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException, Request, status
-from jose import JWTError, jwt
+import jwt
+from jwt import InvalidTokenError
 from passlib.context import CryptContext
 
 from app.core.config import settings
@@ -82,6 +83,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
             token,
             settings.JWT_SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM],
+            options={"require": ["exp", "sub"]},
         )
         if payload.get("type") != "access":
             raise credentials_exc
@@ -89,7 +91,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
         if sub is None:
             raise credentials_exc
         return payload
-    except JWTError:
+    except InvalidTokenError:
         raise credentials_exc
 
 

@@ -10,18 +10,17 @@ Endpoints:
   POST   /api/v1/connections/with/{peer_id}/conversation – open/resume active chat with accepted connection
 """
 
-from __future__ import annotations
-
 import uuid
 from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.dependencies import get_current_user, get_db
+from app.core.limiter import limiter
 from app.core.pubsub import publish_to_user
 from app.core.redis import get_redis
 from app.models.block import Block
@@ -185,7 +184,9 @@ def list_connections(
 
 
 @router.post("/request", status_code=status.HTTP_201_CREATED, summary="Send connection request")
+@limiter.limit("30/minute")
 async def request_connection(
+    request: Request,
     body: ConnectionRequestCreate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

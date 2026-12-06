@@ -9,6 +9,7 @@ respect FastAPI dependency overrides during testing.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional
 
 from fastapi import WebSocket
@@ -70,10 +71,9 @@ async def authenticate_websocket(
     websocket: WebSocket,
     redis: Redis,
     ticket: Optional[str],
-    token: Optional[str],
 ) -> Optional[str]:
     """
-    Validate ticket (single-use) or bearer JWT, verify origin in production,
+    Validate a single-use WebSocket ticket, verify origin in production,
     and verify user exists and is neither deleted nor suspended.
 
     Returns authenticated user_id or closes the socket and returns None.
@@ -81,23 +81,22 @@ async def authenticate_websocket(
     user_id: Optional[str] = None
 
     if ticket:
+        ticket_key = f"ws:ticket:{ticket}"
         try:
-            cached = await redis.get(f"ws:ticket:{ticket}")
+            getdel = getattr(redis, "getdel", None)
+            if callable(getdel):
+                cached = await getdel(ticket_key)
+            else:
+                cached = await redis.get(ticket_key)
+                if cached:
+                    await redis.delete(ticket_key)
             if cached:
                 user_id = cached.decode("utf-8") if isinstance(cached, bytes) else cached
-                await redis.delete(f"ws:ticket:{ticket}")
         except Exception as exc:
             logger.warning("Redis error checking WS ticket: %s", exc)
 
-    if not user_id and token:
-        try:
-            payload = decode_access_token(token)
-            user_id = payload.get("sub")
-        except Exception:
-            user_id = None
-
     if not user_id:
-        await websocket.close(code=1008, reason="Invalid or expired ticket/token")
+        await websocket.close(code=1008, reason="Invalid or expired ticket")
         return None
 
     origin = websocket.headers.get("origin")
@@ -114,4 +113,23 @@ async def authenticate_websocket(
             return None
 
     return user_id
+
+
+class WsRateLimiter:
+    """Per-connection fixed-window message rate limiter for WebSocket loops."""
+
+    def __init__(self, max_messages: int = 60, window_seconds: float = 10.0) -> None:
+        self._max_messages = max_messages
+        self._window_seconds = window_seconds
+        self._window_start = time.monotonic()
+        self._count = 0
+
+    def allow(self) -> bool:
+        now = time.monotonic()
+        if now - self._window_start > self._window_seconds:
+            self._window_start = now
+            self._count = 0
+        self._count += 1
+        return self._count <= self._max_messages
+
 

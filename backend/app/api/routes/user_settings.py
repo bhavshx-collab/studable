@@ -14,8 +14,10 @@ import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
+from urllib.parse import urlparse
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from redis.asyncio import Redis
 from sqlalchemy.orm import Session
 
@@ -45,6 +47,26 @@ class ProfileUpdateRequest(BaseModel):
     headline: Optional[str] = Field(None, max_length=160)
     bio: Optional[str] = Field(None, max_length=2000)
     avatar_url: Optional[str] = Field(None, max_length=500)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar_url(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if cleaned.lower().startswith("data:"):
+            # Preserve existing behavior of ignoring inline data URIs without raising
+            return cleaned
+        if any(ord(ch) < 32 for ch in cleaned):
+            raise ValueError("Avatar URL contains invalid control characters.")
+        if cleaned.startswith("/") and not cleaned.startswith("//"):
+            return cleaned
+        parsed = urlparse(cleaned)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise ValueError("Avatar URL must use http(s) or a relative path.")
+        return cleaned
     preferred_audience: Optional[str] = Field(
         None, pattern="^(Students|Professionals|Anyone)$"
     )
@@ -85,7 +107,7 @@ def update_my_profile(
         current_user.headline = body.headline.strip()
     if body.bio is not None:
         current_user.bio = body.bio.strip()
-    if body.avatar_url is not None and not body.avatar_url.startswith("data:"):
+    if body.avatar_url is not None and not body.avatar_url.lower().startswith("data:"):
         # Only store URL strings within length limit (not huge data URIs)
         current_user.avatar_url = body.avatar_url.strip() or None
     if body.preferred_audience is not None:

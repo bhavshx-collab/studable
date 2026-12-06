@@ -6,16 +6,15 @@ Endpoints:
   GET  /api/v1/reports/mine        – reports I filed (audit)
 """
 
-from __future__ import annotations
-
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, get_db
+from app.core.limiter import limiter
 from app.models.report import Report
 from app.models.user import User
 
@@ -46,7 +45,9 @@ class ReportOut(BaseModel):
 
 
 @router.post("/users/{user_id}/report", status_code=status.HTTP_201_CREATED, summary="Report a user")
+@limiter.limit("20/minute")
 def report_user(
+    request: Request,
     user_id: str,
     body: ReportRequest,
     current_user: User = Depends(get_current_user),

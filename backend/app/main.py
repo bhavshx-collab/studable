@@ -52,9 +52,9 @@ app = FastAPI(
         "**Studable API** — Social Connection & Networking Platform backend.\n\n"
         "Connect. Discover. Grow."
     ),
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
 )
 
 # Attach slowapi rate limiter
@@ -62,7 +62,82 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
-# Security headers middleware
+# ── Streaming / Chunked Request Body Size Limit Middleware (ASGI) ─────────────
+_MAX_REQUEST_BODY_BYTES = 1_048_576  # 1 MiB
+_TOO_LARGE_BODY = b'{"detail":"Request payload too large."}'
+
+
+class _PayloadTooLarge(Exception):
+    pass
+
+
+class RequestBodySizeLimitMiddleware:
+    """ASGI middleware enforcing max payload bytes for Content-Length and chunked streams."""
+
+    def __init__(self, app_inner, max_bytes: int = _MAX_REQUEST_BODY_BYTES) -> None:
+        self.app = app_inner
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        raw_cl = headers.get(b"content-length")
+        if raw_cl is not None:
+            try:
+                if int(raw_cl) > self.max_bytes:
+                    resp = JSONResponse(status_code=413, content={"detail": "Request payload too large."})
+                    await resp(scope, receive, send)
+                    return
+            except ValueError:
+                resp = JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
+                await resp(scope, receive, send)
+                return
+
+        total_bytes = 0
+        too_large = False
+        response_started = False
+
+        async def _limited_receive():
+            nonlocal total_bytes, too_large
+            message = await receive()
+            if message["type"] == "http.request":
+                chunk = message.get("body", b"")
+                total_bytes += len(chunk)
+                if total_bytes > self.max_bytes:
+                    too_large = True
+                    raise _PayloadTooLarge()
+            return message
+
+        async def _tracked_send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+                if too_large:
+                    filtered = [
+                        (k, v)
+                        for k, v in message.get("headers", [])
+                        if k.lower() != b"content-length"
+                    ]
+                    filtered.append((b"content-length", str(len(_TOO_LARGE_BODY)).encode("ascii")))
+                    message = {**message, "status": 413, "headers": filtered}
+            elif message["type"] == "http.response.body" and too_large:
+                message = {"type": "http.response.body", "body": _TOO_LARGE_BODY, "more_body": False}
+            await send(message)
+
+        try:
+            await self.app(scope, _limited_receive, _tracked_send)
+        except _PayloadTooLarge:
+            if not response_started:
+                resp = JSONResponse(status_code=413, content={"detail": "Request payload too large."})
+                await resp(scope, receive, send)
+
+
+app.add_middleware(RequestBodySizeLimitMiddleware, max_bytes=_MAX_REQUEST_BODY_BYTES)
+
+
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
     response = await call_next(request)
@@ -70,6 +145,7 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()"
     if settings.is_production:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -92,11 +168,11 @@ async def on_startup() -> None:
     except Exception as exc:
         logger.warning("Could not start matching background worker: %s", exc)
     logger.info("CORS allowed origins: %s (production=%s)", settings.CORS_ORIGINS, settings.is_production)
-    if settings.is_production and not os.environ.get("JWT_SECRET_KEY"):
-        logger.error(
-            "CRITICAL: JWT_SECRET_KEY env var is not set in production! "
-            "Multiple workers will generate different signing keys and reject each other's tokens."
-        )
+    issues = settings.validate_production_security()
+    if issues:
+        for issue in issues:
+            logger.critical("PRODUCTION SECURITY ERROR: %s", issue)
+        raise RuntimeError("Production startup aborted due to security configuration errors: " + "; ".join(issues))
 
 
 @app.on_event("shutdown")
@@ -128,8 +204,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
     expose_headers=["X-Access-Token"],
 )
 

@@ -25,7 +25,7 @@ from typing import Generator
 import fakeredis.aioredis as fakeredis_async
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool

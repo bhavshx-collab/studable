@@ -25,10 +25,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from redis.asyncio import Redis
 
-from app.core.config import settings
+from app.api.websockets.ws_utils import WsRateLimiter, authenticate_websocket
 from app.core.database import SessionLocal
 from app.core.redis import get_redis
-from app.core.security import decode_access_token
 from app.services.matching_service import cancel_queue, get_match_status
 
 logger = logging.getLogger(__name__)
@@ -39,39 +38,13 @@ router = APIRouter(tags=["Matching WebSocket"])
 async def matching_websocket(
     websocket: WebSocket,
     ticket: Optional[str] = Query(None, description="Short-lived opaque WS ticket"),
-    token: Optional[str] = Query(None, description="JWT access token (fallback)"),
     redis: Redis = Depends(get_redis),
 ) -> None:
     """Real-time matching lifecycle WebSocket."""
     # ── 1. Authenticate ───────────────────────────────────────────────────────
-    user_id: Optional[str] = None
-    if ticket:
-        try:
-            cached_uid = await redis.get(f"ws:ticket:{ticket}")
-            if cached_uid:
-                if isinstance(cached_uid, bytes):
-                    cached_uid = cached_uid.decode("utf-8")
-                user_id = cached_uid
-                await redis.delete(f"ws:ticket:{ticket}")
-        except Exception as exc:
-            logger.warning("Redis error checking ticket: %s", exc)
-
-    if not user_id and token:
-        try:
-            payload = decode_access_token(token)
-            user_id = payload.get("sub")
-        except Exception:
-            user_id = None
-
+    user_id = await authenticate_websocket(websocket, redis, ticket)
     if not user_id:
-        await websocket.close(code=1008, reason="Invalid or expired ticket/token")
         return
-
-    origin = websocket.headers.get("origin")
-    if origin and settings.is_production:
-        if origin.strip().rstrip("/") not in settings.CORS_ORIGINS:
-            await websocket.close(code=1008, reason="Origin not allowed")
-            return
 
     # ── 2. Accept & Subscribe BEFORE Initial Snapshot ─────────────────────────
     await websocket.accept()
@@ -118,11 +91,16 @@ async def matching_websocket(
     pubsub_task = asyncio.create_task(_pubsub_forwarder())
 
     # ── 4. Message loop ───────────────────────────────────────────────────────
+    ws_limiter = WsRateLimiter(max_messages=60, window_seconds=10.0)
     try:
         while True:
             raw = await websocket.receive_text()
+            if len(raw.encode("utf-8")) > 4096 or not ws_limiter.allow():
+                continue
             try:
                 data = json.loads(raw)
+                if not isinstance(data, dict):
+                    continue
             except json.JSONDecodeError:
                 continue
 

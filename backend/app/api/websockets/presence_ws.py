@@ -35,12 +35,11 @@ from collections import defaultdict
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
-from jose import JWTError
 from redis.asyncio import Redis
 
+from app.api.websockets.ws_utils import WsRateLimiter, authenticate_websocket
 from app.core.config import settings
 from app.core.redis import get_redis
-from app.core.security import decode_access_token
 from app.services.presence_service import (
     PresenceStatus,
     cleanup_stale_sessions,
@@ -102,44 +101,17 @@ def _error(code: str, detail: str) -> dict:
 async def presence_websocket(
     websocket: WebSocket,
     ticket: Optional[str] = Query(None, description="Short-lived opaque WS ticket"),
-    token: Optional[str] = Query(None, description="JWT access token (fallback)"),
     redis: Redis = Depends(get_redis),
 ) -> None:
     """
     Real-time presence WebSocket.
 
-    Authenticate with ``?ticket=<ticket>`` (preferred) or ``?token=<access_token>`` (legacy/test).
+    Authenticate with single-use ``?ticket=<ticket>`` from ``POST /api/v1/ws/ticket``.
     """
     # ── 1. Authenticate ───────────────────────────────────────────────────────
-    user_id: Optional[str] = None
-    if ticket:
-        try:
-            cached_uid = await redis.get(f"ws:ticket:{ticket}")
-            if cached_uid:
-                if isinstance(cached_uid, bytes):
-                    cached_uid = cached_uid.decode("utf-8")
-                user_id = cached_uid
-                # Single-use: delete immediately
-                await redis.delete(f"ws:ticket:{ticket}")
-        except Exception as exc:
-            logger.warning("Redis error checking ticket: %s", exc)
-
-    if not user_id and token:
-        try:
-            payload = decode_access_token(token)
-            user_id = payload.get("sub")
-        except Exception:
-            user_id = None
-
+    user_id = await authenticate_websocket(websocket, redis, ticket)
     if not user_id:
-        await websocket.close(code=1008, reason="Invalid or expired ticket/token")
         return
-
-    origin = websocket.headers.get("origin")
-    if origin and settings.is_production:
-        if origin.strip().rstrip("/") not in settings.CORS_ORIGINS:
-            await websocket.close(code=1008, reason="Origin not allowed")
-            return
 
     # ── 2. Accept connection ──────────────────────────────────────────────────
     await websocket.accept()
@@ -192,6 +164,7 @@ async def presence_websocket(
         logger.warning("Could not start PubSub listener for user %s: %s", user_id, exc)
 
     # ── 5. Message loop ───────────────────────────────────────────────────────
+    ws_limiter = WsRateLimiter(max_messages=60, window_seconds=10.0)
     try:
         while True:
             try:
@@ -207,9 +180,19 @@ async def presence_websocket(
                 await websocket.close(code=1001, reason="Heartbeat timeout")
                 break
 
+            if len(raw.encode("utf-8")) > 4096:
+                await websocket.send_json(_error("payload_too_large", "Frame exceeds maximum size."))
+                continue
+
+            if not ws_limiter.allow():
+                await websocket.send_json(_error("rate_limited", "Too many requests."))
+                continue
+
             try:
                 data = json.loads(raw)
-            except json.JSONDecodeError:
+                if not isinstance(data, dict):
+                    raise ValueError("JSON object required")
+            except (json.JSONDecodeError, ValueError):
                 await websocket.send_json(
                     _error("invalid_json", "Message must be valid JSON.")
                 )

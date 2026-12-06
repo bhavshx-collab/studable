@@ -114,49 +114,15 @@ async def _unregister_ws_session(redis: Redis, user_id: str, conn_id: str) -> No
 @router.websocket("/ws/messaging")
 async def messaging_websocket(
     websocket: WebSocket,
-    ticket: Optional[str] = Query(None),
-    token: Optional[str] = Query(None),
+    ticket: Optional[str] = Query(None, description="Short-lived single-use WS ticket"),
     redis: Redis = Depends(get_redis),
 ) -> None:
-    """Real-time messaging WebSocket, authenticated via ticket or JWT."""
+    """Real-time messaging WebSocket, authenticated via single-use ticket."""
+    from app.api.websockets.ws_utils import WsRateLimiter, authenticate_websocket
 
-    # ── 1. Authenticate ──────────────────────────────────────────────────────
-    user_id: Optional[str] = None
-
-    if ticket:
-        try:
-            cached = await redis.get(f"ws:ticket:{ticket}")
-            if cached:
-                user_id = cached.decode("utf-8") if isinstance(cached, bytes) else cached
-                await redis.delete(f"ws:ticket:{ticket}")
-        except Exception as exc:
-            logger.warning("Redis error checking ticket: %s", exc)
-
-    if not user_id and token:
-        try:
-            payload = decode_access_token(token)
-            user_id = payload.get("sub")
-        except Exception:
-            pass
-
+    user_id = await authenticate_websocket(websocket, redis, ticket)
     if not user_id:
-        await websocket.close(code=1008, reason="Invalid or expired ticket/token")
         return
-
-    # Origin verification in production
-    origin = websocket.headers.get("origin")
-    if origin and settings.is_production:
-        normalized_origin = origin.strip().rstrip("/")
-        if normalized_origin not in settings.CORS_ORIGINS:
-            await websocket.close(code=1008, reason="Origin not allowed")
-            return
-
-    # Verify account is active (not deleted or suspended)
-    async with _db_session(websocket) as db:
-        user = db.get(User, user_id)
-        if user is None or user.deleted_at is not None or user.is_suspended:
-            await websocket.close(code=1008, reason="Account unavailable or suspended")
-            return
 
     lease_ttl = max(settings.PRESENCE_TTL_SECONDS * 2, 120)
     conn_id = secrets.token_hex(16)
@@ -204,6 +170,9 @@ async def messaging_websocket(
     forwarder_task = asyncio.create_task(_pubsub_forwarder())
 
     # ── 3. Main receive loop ─────────────────────────────────────────────────
+    from app.api.websockets.ws_utils import WsRateLimiter
+
+    msg_limiter = WsRateLimiter(max_messages=60, window_seconds=10.0)
     try:
         while True:
             try:
@@ -217,8 +186,26 @@ async def messaging_websocket(
 
             await _refresh_ws_lease(redis, user_id, conn_id, lease_ttl)
 
+            if len(raw.encode("utf-8")) > 16_384:
+                await websocket.send_text(json.dumps({
+                    "type": "error",
+                    "code": "PAYLOAD_TOO_LARGE",
+                    "detail": "Message frame exceeds maximum size",
+                }))
+                continue
+
+            if not msg_limiter.allow():
+                await websocket.send_text(json.dumps({
+                    "type": "error",
+                    "code": "RATE_LIMITED",
+                    "detail": "Too many messages sent too quickly",
+                }))
+                continue
+
             try:
                 msg = json.loads(raw)
+                if not isinstance(msg, dict):
+                    raise ValueError("JSON object required")
             except Exception:
                 await websocket.send_text(json.dumps({"type": "error", "code": "INVALID_JSON", "detail": "Invalid JSON"}))
                 continue

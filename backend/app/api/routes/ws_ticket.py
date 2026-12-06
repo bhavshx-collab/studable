@@ -6,13 +6,12 @@ This prevents long-lived JWT access tokens from being exposed in browser logs,
 proxy access logs, or query strings.
 """
 
-from __future__ import annotations
-
 import secrets
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from redis.asyncio import Redis
 
 from app.core.dependencies import get_current_user
+from app.core.limiter import limiter
 from app.core.redis import get_redis
 from app.models.user import User
 
@@ -22,7 +21,9 @@ TICKET_TTL_SECONDS = 30  # Ticket expires after 30 seconds if unused
 
 
 @router.post("/ticket", summary="Obtain a short-lived WebSocket ticket")
+@limiter.limit("60/minute")
 async def create_ws_ticket(
+    request: Request,
     current_user: User = Depends(get_current_user),
     redis: Redis = Depends(get_redis),
 ) -> dict:

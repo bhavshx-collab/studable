@@ -13,10 +13,13 @@ from __future__ import annotations
 import logging
 import secrets
 from datetime import datetime, timezone
+from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+
+from app.core.security_audit import audit_security_event
 
 from app.core.security import (
     create_access_token,
@@ -116,12 +119,15 @@ def login_user(payload: LoginRequest, db: Session) -> tuple[User, str, str]:
     if user is None or user.deleted_at is not None:
         # Still run a dummy verify to defend against timing attacks.
         verify_password(payload.password, _DUMMY_HASH)
+        audit_security_event("login_failed", reason="unknown_account")
         raise _invalid_creds_exc
 
     if not verify_password(payload.password, user.password_hash):
+        audit_security_event("login_failed", user_id=user.id, reason="invalid_password")
         raise _invalid_creds_exc
 
     if user.is_suspended:
+        audit_security_event("login_blocked_suspended", user_id=user.id)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your account has been suspended. Contact support.",
@@ -151,7 +157,18 @@ def refresh_access_token(raw_refresh: str, db: Session) -> tuple[User, str, str]
         detail="Invalid or expired refresh token.",
     )
 
-    if record is None or record.revoked:
+    if record is None:
+        raise _invalid_exc
+
+    if record.revoked:
+        # Token reuse detection: revoke the entire refresh token family for safety.
+        db.execute(
+            update(RefreshToken)
+            .where(RefreshToken.user_id == record.user_id, RefreshToken.revoked == False)
+            .values(revoked=True)
+        )
+        db.commit()
+        audit_security_event("refresh_token_reuse_detected", user_id=record.user_id)
         raise _invalid_exc
 
     expires_at = record.expires_at

@@ -144,12 +144,13 @@ def list_users(
 ) -> List[UserAdminOut]:
     query = select(User).where(User.deleted_at.is_(None))
     if q:
-        like = f"%{q}%"
+        escaped_q = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{escaped_q}%"
         query = query.where(
             or_(
-                User.username.ilike(like),
-                User.email.ilike(like),
-                User.display_name.ilike(like),
+                User.username.ilike(like, escape="\\"),
+                User.email.ilike(like, escape="\\"),
+                User.display_name.ilike(like, escape="\\"),
             )
         )
     query = query.order_by(User.created_at.desc()).offset((page - 1) * limit).limit(limit)

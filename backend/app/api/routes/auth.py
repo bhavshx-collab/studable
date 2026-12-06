@@ -13,12 +13,14 @@ POST   /api/v1/auth/forgot-password      (stub)
 POST   /api/v1/auth/reset-password       (stub)
 """
 
-from __future__ import annotations
-
+import hashlib
 import logging
 import secrets
 from redis.asyncio import Redis
+from app.core.config import settings
+from app.core.limiter import get_trusted_client_ip, limiter
 from app.core.redis import get_redis
+from app.core.security_audit import audit_security_event
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import Response as FastAPIResponse
@@ -73,6 +75,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
     status_code=status.HTTP_201_CREATED,
     summary="Create a new Studable account",
 )
+@limiter.limit(settings.RATE_LIMIT_AUTH)
 def register(
     payload: RegisterRequest,
     request: Request,
@@ -99,16 +102,55 @@ def register(
     response_model=TokenResponse,
     summary="Login with email and password",
 )
-def login(
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def login(
     payload: LoginRequest,
     request: Request,
     response: Response,
     db: Session = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
     """
     Validate credentials and issue a JWT access token + HttpOnly refresh cookie.
     """
-    _user, raw_access, raw_refresh = login_user(payload, db)
+    client_ip = get_trusted_client_ip(request)
+    email_hash = hashlib.sha256(payload.email.strip().lower().encode("utf-8")).hexdigest()[:32]
+    ip_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()[:16]
+    fail_key = f"auth:fail:{email_hash}:{ip_hash}"
+    try:
+        attempts = await redis.get(fail_key)
+        if attempts is not None and int(attempts) >= 5:
+            audit_security_event(
+                "login_locked_out",
+                email_hash=email_hash[:12],
+                ip=client_ip,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts from this network. Please wait 5 minutes and try again.",
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+    try:
+        _user, raw_access, raw_refresh = login_user(payload, db)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            try:
+                count = await redis.incr(fail_key)
+                if count == 1:
+                    await redis.expire(fail_key, 300)
+            except Exception:
+                pass
+        raise
+
+    try:
+        await redis.delete(fail_key)
+    except Exception:
+        pass
+
     set_refresh_cookie(response, raw_refresh, request=request)
     return TokenResponse(access_token=raw_access)
 
@@ -120,6 +162,7 @@ def login(
     response_model=TokenResponse,
     summary="Rotate refresh token and issue new access token",
 )
+@limiter.limit(settings.RATE_LIMIT_AUTH)
 def refresh(
     request: Request,
     response: Response,
@@ -197,7 +240,9 @@ def me(
     response_model=None,
     summary="Change your password",
 )
+@limiter.limit(settings.RATE_LIMIT_AUTH)
 async def change_password(
+    request: Request,
     payload: ChangePasswordRequest,
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
@@ -205,6 +250,7 @@ async def change_password(
 ) -> None:
     """Verify the current password and update to a new one, revoking old sessions."""
     if not verify_password(payload.current_password, user.password_hash):
+        audit_security_event("password_change_failed", user_id=user.id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect.",
@@ -212,6 +258,7 @@ async def change_password(
     user.password_hash = hash_password(payload.new_password)
     db.commit()
     await revoke_all_user_sessions(user.id, db, redis)
+    audit_security_event("password_changed", user_id=user.id)
 
 
 # ── POST /logout-all ──────────────────────────────────────────────────────────
@@ -234,26 +281,54 @@ async def logout_all(
 
 # ── POST /verify-email ────────────────────────────────────────────────────────
 
+def _token_digest(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+async def _consume_one_time_token(redis: Redis, key: str) -> str | None:
+    getdel = getattr(redis, "getdel", None)
+    if callable(getdel):
+        val = await getdel(key)
+    else:
+        val = await redis.get(key)
+        if val:
+            await redis.delete(key)
+    if isinstance(val, bytes):
+        return val.decode("utf-8")
+    return val
+
+
+async def _store_one_time_token(redis: Redis, prefix: str, user_id: str, token: str, ttl: int) -> None:
+    token_hash = _token_digest(token)
+    active_key = f"{prefix}:active:{user_id}"
+    prev_hash = await redis.get(active_key)
+    if prev_hash:
+        if isinstance(prev_hash, bytes):
+            prev_hash = prev_hash.decode("utf-8")
+        await redis.delete(f"{prefix}:{prev_hash}")
+    await redis.set(f"{prefix}:{token_hash}", user_id, ex=ttl)
+    await redis.set(active_key, token_hash, ex=ttl)
+
+
 @router.post(
     "/verify-email",
     summary="Verify email address with a token",
 )
+@limiter.limit(settings.RATE_LIMIT_AUTH)
 async def verify_email(
+    request: Request,
     payload: VerifyEmailRequest,
     db: Session = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> dict:
-    key = f"email_verify:{payload.token}"
+    key = f"email_verify:{_token_digest(payload.token)}"
     try:
-        user_id = await redis.get(key)
+        user_id = await _consume_one_time_token(redis, key)
     except Exception:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Cache unavailable")
 
     if not user_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired verification token")
-
-    if isinstance(user_id, bytes):
-        user_id = user_id.decode("utf-8")
 
     user = db.get(User, user_id)
     if user is None or user.deleted_at is not None:
@@ -262,7 +337,7 @@ async def verify_email(
     user.is_verified = True
     db.commit()
     try:
-        await redis.delete(key)
+        await redis.delete(f"email_verify:active:{user.id}")
     except Exception:
         pass
 
@@ -275,34 +350,36 @@ async def verify_email(
     "/resend-verification",
     summary="Resend verification email",
 )
+@limiter.limit(settings.RATE_LIMIT_AUTH)
 async def resend_verification(
+    request: Request,
     payload: ResendVerificationRequest,
     db: Session = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> dict:
+    email = payload.email.strip().lower()
     user = db.execute(
-        select(User).where(User.email == payload.email, User.deleted_at.is_(None))
+        select(User).where(User.email == email, User.deleted_at.is_(None))
     ).scalar_one_or_none()
 
-    if user is None:
-        return {"detail": "If that email is registered, a verification link has been sent."}
-
-    if user.is_verified:
-        return {"detail": "Email is already verified."}
+    uniform_detail = "If that email is registered and unverified, a verification link has been sent."
+    if user is None or user.is_verified:
+        return {"detail": uniform_detail}
 
     token = secrets.token_urlsafe(32)
-    key = f"email_verify:{token}"
     try:
-        await redis.set(key, user.id, ex=86400)
+        await _store_one_time_token(redis, "email_verify", user.id, token, 86400)
     except Exception:
         pass
 
     await send_verification_email(user.email, token)
 
-    return {
-        "detail": "If that email is registered, a verification link has been sent.",
-        "dev_token": token,
+    resp: dict[str, str] = {
+        "detail": uniform_detail,
     }
+    if not settings.is_production and settings.ENVIRONMENT.lower() == "development":
+        resp["dev_token"] = token
+    return resp
 
 
 # ── POST /forgot-password ─────────────────────────────────────────────────────
@@ -311,13 +388,16 @@ async def resend_verification(
     "/forgot-password",
     summary="Request a password reset email",
 )
+@limiter.limit(settings.RATE_LIMIT_AUTH)
 async def forgot_password(
+    request: Request,
     payload: ForgotPasswordRequest,
     db: Session = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> dict:
+    email = payload.email.strip().lower()
     user = db.execute(
-        select(User).where(User.email == payload.email, User.deleted_at.is_(None))
+        select(User).where(User.email == email, User.deleted_at.is_(None))
     ).scalar_one_or_none()
 
     # Always return 200 to prevent user enumeration
@@ -325,18 +405,20 @@ async def forgot_password(
         return {"detail": "If that email exists, a reset link has been sent."}
 
     token = secrets.token_urlsafe(32)
-    key = f"pw_reset:{token}"
     try:
-        await redis.set(key, user.id, ex=900)
+        await _store_one_time_token(redis, "pw_reset", user.id, token, 900)
     except Exception:
         pass
 
     await send_password_reset_email(user.email, token)
+    audit_security_event("password_reset_requested", user_id=user.id)
 
-    return {
+    resp: dict[str, str] = {
         "detail": "If that email exists, a reset link has been sent.",
-        "dev_token": token,
     }
+    if not settings.is_production and settings.ENVIRONMENT.lower() == "development":
+        resp["dev_token"] = token
+    return resp
 
 
 # ── POST /reset-password ──────────────────────────────────────────────────────
@@ -345,22 +427,21 @@ async def forgot_password(
     "/reset-password",
     summary="Reset password using a token",
 )
+@limiter.limit(settings.RATE_LIMIT_AUTH)
 async def reset_password(
+    request: Request,
     payload: ResetPasswordRequest,
     db: Session = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ) -> dict:
-    key = f"pw_reset:{payload.token}"
+    key = f"pw_reset:{_token_digest(payload.token)}"
     try:
-        user_id = await redis.get(key)
+        user_id = await _consume_one_time_token(redis, key)
     except Exception:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Cache unavailable")
 
     if not user_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired token")
-
-    if isinstance(user_id, bytes):
-        user_id = user_id.decode("utf-8")
 
     user = db.get(User, user_id)
     if user is None or user.deleted_at is not None:
@@ -374,5 +455,6 @@ async def reset_password(
         pass
 
     await revoke_all_user_sessions(user.id, db, redis)
+    audit_security_event("password_reset_completed", user_id=user.id)
 
     return {"detail": "Password updated successfully"}
