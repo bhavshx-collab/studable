@@ -64,6 +64,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # ── Streaming / Chunked Request Body Size Limit Middleware (ASGI) ─────────────
 _MAX_REQUEST_BODY_BYTES = 1_048_576  # 1 MiB
+_MAX_AVATAR_MULTIPART_BYTES = 2 * 1024 * 1024 + 65_536  # 2 MiB file + multipart overhead
 _TOO_LARGE_BODY = b'{"detail":"Request payload too large."}'
 
 
@@ -78,16 +79,24 @@ class RequestBodySizeLimitMiddleware:
         self.app = app_inner
         self.max_bytes = max_bytes
 
+    def _limit_for_scope(self, scope) -> int:
+        method = str(scope.get("method", "")).upper()
+        path = str(scope.get("path", ""))
+        if method == "POST" and path == "/api/v1/users/me/avatar":
+            return _MAX_AVATAR_MULTIPART_BYTES
+        return self.max_bytes
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        request_max_bytes = self._limit_for_scope(scope)
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
         raw_cl = headers.get(b"content-length")
         if raw_cl is not None:
             try:
-                if int(raw_cl) > self.max_bytes:
+                if int(raw_cl) > request_max_bytes:
                     resp = JSONResponse(status_code=413, content={"detail": "Request payload too large."})
                     await resp(scope, receive, send)
                     return
@@ -106,7 +115,7 @@ class RequestBodySizeLimitMiddleware:
             if message["type"] == "http.request":
                 chunk = message.get("body", b"")
                 total_bytes += len(chunk)
-                if total_bytes > self.max_bytes:
+                if total_bytes > request_max_bytes:
                     too_large = True
                     raise _PayloadTooLarge()
             return message

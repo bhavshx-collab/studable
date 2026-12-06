@@ -73,6 +73,7 @@ import {
   onSessionExpired,
   refreshApi,
   updateProfileApi,
+  uploadAvatarApi,
 } from './services/authApi';
 import { getLiveOnlineCount, presenceWs } from './services/presenceService';
 import { matchingWs } from './services/matchingService';
@@ -1286,7 +1287,11 @@ function AppRoutes() {
                 category: updatedProfile.category,
                 headline: updatedProfile.headline,
                 bio: updatedProfile.bio,
-                avatar_url: updatedProfile.avatarUrl,
+                avatar_url:
+                  updatedProfile.avatarUrl &&
+                  !updatedProfile.avatarUrl.toLowerCase().startsWith('data:')
+                    ? updatedProfile.avatarUrl
+                    : undefined,
                 skills: updatedProfile.skills,
                 interests: updatedProfile.interests,
                 languages: updatedProfile.languages,
@@ -1294,6 +1299,13 @@ function AppRoutes() {
               setCurrentUser(profile);
               currentUserRef.current = profile;
               setAccountSettings(settings);
+            }}
+            onUploadAvatar={async (file, onProgress) => {
+              const { profile, settings } = await uploadAvatarApi(file, onProgress);
+              setCurrentUser(profile);
+              currentUserRef.current = profile;
+              setAccountSettings(settings);
+              return profile;
             }}
             onConnect={() => handleRequestConnection(viewedProfile)}
             onAcceptConnection={handleAcceptConnection}

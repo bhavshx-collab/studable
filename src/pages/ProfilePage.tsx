@@ -19,7 +19,9 @@ import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
 import { INTEREST_OPTIONS } from '../constants/appContent';
+import { uploadAvatarApi } from '../services/authApi';
 import type { AccountCategory, InterestTag, PresenceStatus, UserProfile } from '../types/domain';
+import { extractApiErrorMessage, validateAvatarFile } from '../utils/apiError';
 
 interface ProfilePageProps {
   profile: UserProfile;
@@ -32,6 +34,10 @@ interface ProfilePageProps {
   onEditProfile: () => void;
   onOpenSettings?: () => void;
   onSaveProfile?: (updated: UserProfile) => Promise<void> | void;
+  onUploadAvatar?: (
+    file: File,
+    onProgress: (percent: number) => void
+  ) => Promise<UserProfile>;
   onConnect: () => void;
   onAcceptConnection?: (connectionId: string) => void;
   onBlock: (peer: UserProfile) => void;
@@ -95,6 +101,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onEditProfile,
   onOpenSettings,
   onSaveProfile,
+  onUploadAvatar,
   onConnect,
   onAcceptConnection,
   onBlock,
@@ -111,6 +118,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [languagesText, setLanguagesText] = useState(profile.languages.join(', '));
   const [interests, setInterests] = useState<InterestTag[]>(profile.interests);
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [avatarNotice, setAvatarNotice] = useState<string | null>(null);
+  const [failedAvatarFile, setFailedAvatarFile] = useState<File | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -124,7 +135,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     setEditing(false);
     setSavedNotice(false);
     setEditError(null);
+    setAvatarNotice(null);
+    setFailedAvatarFile(null);
   }, [profile.id]);
+
+  useEffect(() => {
+    setAvatarUrl(profile.avatarUrl);
+  }, [profile.avatarUrl]);
 
   const startEditing = () => {
     if (!onSaveProfile) {
@@ -140,29 +157,48 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     setLanguagesText(profile.languages.join(', '));
     setInterests(profile.interests);
     setEditError(null);
+    setAvatarNotice(null);
+    setFailedAvatarFile(null);
     setSavedNotice(false);
     setEditing(true);
   };
 
-  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const performAvatarUpload = async (file: File) => {
+    const validationError = validateAvatarFile(file);
+    if (validationError) {
+      setFailedAvatarFile(null);
+      setAvatarNotice(null);
+      setEditError(validationError);
+      return;
+    }
+
+    setUploadingAvatar(true);
+    setUploadProgress(0);
+    setEditError(null);
+    setAvatarNotice(null);
+    setFailedAvatarFile(null);
+
+    try {
+      const updatedProfile = onUploadAvatar
+        ? await onUploadAvatar(file, (percent) => setUploadProgress(percent))
+        : (await uploadAvatarApi(file, (percent) => setUploadProgress(percent))).profile;
+      setAvatarUrl(updatedProfile.avatarUrl);
+      setAvatarNotice('Profile photo updated.');
+    } catch (err) {
+      setFailedAvatarFile(file);
+      setEditError(
+        extractApiErrorMessage(err, 'Unable to upload profile photo. Please try again.')
+      );
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setEditError('Please choose a PNG, JPG, or WebP image.');
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setEditError('Profile photo must be smaller than 2 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAvatarUrl(reader.result);
-        setEditError(null);
-      }
-    };
-    reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file || uploadingAvatar) return;
+    await performAvatarUpload(file);
   };
 
   const toggleInterest = (tag: InterestTag) => {
@@ -204,7 +240,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       setEditing(false);
       setSavedNotice(true);
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Unable to save profile updates.');
+      setEditError(extractApiErrorMessage(err, 'Unable to save profile updates.'));
     } finally {
       setSaving(false);
     }
@@ -400,30 +436,58 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </div>
 
           {editError && (
-            <div className="border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
-              {editError}
+            <div className="border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)] flex items-center justify-between gap-3">
+              <span>{editError}</span>
+              {failedAvatarFile && !uploadingAvatar && (
+                <button
+                  type="button"
+                  onClick={() => void performAvatarUpload(failedAvatarFile)}
+                  className="shrink-0 underline font-swiss font-medium cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          {avatarNotice && !editError && (
+            <div className="border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400">
+              {avatarNotice}
             </div>
           )}
 
           <div className="flex items-center gap-4">
             <Avatar name={displayName || profile.displayName} src={avatarUrl} size="lg" />
-            <div className="space-y-1">
+            <div className="space-y-1.5 min-w-0">
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 onChange={handleAvatarUpload}
+                disabled={uploadingAvatar}
                 className="hidden"
               />
               <button
                 type="button"
+                disabled={uploadingAvatar}
                 onClick={() => fileInputRef.current?.click()}
-                className="px-3 h-8 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] font-swiss text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-3 h-8 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] font-swiss text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <Upload className="w-3.5 h-3.5" />
-                Change photo
+                {uploadingAvatar ? `Uploading… ${uploadProgress}%` : 'Change photo'}
               </button>
-              <p className="text-[11px] text-[var(--editorial-ink-subtle)]">Max 2 MB</p>
+              {uploadingAvatar ? (
+                <div className="w-40 h-1 bg-[var(--editorial-border)] overflow-hidden">
+                  <div
+                    className="h-full bg-[var(--editorial-cobalt)] transition-all duration-150"
+                    style={{ width: `${Math.max(8, uploadProgress)}%` }}
+                  />
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--editorial-ink-subtle)]">
+                  JPEG, PNG, or WebP · Max 2 MB
+                </p>
+              )}
             </div>
           </div>
 

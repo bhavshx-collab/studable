@@ -8,6 +8,7 @@
 import type { ConversationMode, MatchingMode } from '../types/domain';
 import { WS_BASE_URL } from './apiConfig.ts';
 import { apiFetch, ensureValidAccessToken, getAccessToken } from './authApi.ts';
+import { extractApiErrorMessage } from '../utils/apiError.ts';
 
 // ── REST API Functions ────────────────────────────────────────────────────────
 
@@ -59,7 +60,7 @@ export async function joinMatchingQueue(
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Failed to join queue' }));
-    throw new Error(err.detail || 'Failed to join matching queue');
+    throw new Error(extractApiErrorMessage(err, 'Failed to join matching queue'));
   }
 
   const data = await res.json();
@@ -105,7 +106,7 @@ export async function acceptMatchProposal(matchId: string): Promise<any> {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Failed to accept match' }));
-    throw new Error(err.detail || 'Failed to accept match proposal');
+    throw new Error(extractApiErrorMessage(err, 'Failed to accept match proposal'));
   }
 
   return await res.json();

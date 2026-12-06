@@ -12,6 +12,7 @@
 
 import type { OwnAccountSettings, UserProfile } from '../types/domain';
 import { API_BASE_URL } from './apiConfig.ts';
+import { extractApiErrorMessage, resolveAvatarUrl } from '../utils/apiError.ts';
 
 // ── In-memory access token & single-flight refresh state ─────────────────────
 
@@ -133,11 +134,12 @@ export class AuthError extends Error {
   status: number;
   detail: string;
 
-  constructor(status: number, detail: string) {
-    super(detail);
+  constructor(status: number, detail: unknown, fallback = 'Request failed. Please try again.') {
+    const resolved = extractApiErrorMessage(detail, fallback);
+    super(resolved);
     this.name = 'AuthError';
     this.status = status;
-    this.detail = detail;
+    this.detail = resolved;
   }
 }
 
@@ -167,13 +169,11 @@ export async function registerApi(
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    const detail =
-      typeof data.detail === 'string'
-        ? data.detail
-        : Array.isArray(data.detail)
-        ? data.detail.map((d: { msg?: string }) => d.msg).filter(Boolean).join(' ')
-        : 'Registration failed. Please verify your details.';
-    throw new AuthError(response.status, detail);
+    throw new AuthError(
+      response.status,
+      data,
+      'Registration failed. Please verify your details.'
+    );
   }
 
   const accessToken =
@@ -205,9 +205,7 @@ export async function loginApi(payload: LoginPayload): Promise<{ accessToken: st
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    const detail =
-      typeof data.detail === 'string' ? data.detail : 'Invalid email or password.';
-    throw new AuthError(response.status, detail);
+    throw new AuthError(response.status, data, 'Invalid email or password.');
   }
 
   const accessToken = data.access_token || '';
@@ -361,7 +359,7 @@ function mapMeResponse(data: any): { profile: UserProfile; settings: OwnAccountS
   const profile: UserProfile = {
     id: data.id,
     displayName: data.display_name,
-    avatarUrl: data.avatar_url || undefined,
+    avatarUrl: resolveAvatarUrl(data.avatar_url, API_BASE_URL),
     category,
     headline: data.headline || `${category} on Studable`,
     bio: data.bio || '',
@@ -401,7 +399,7 @@ export async function getMeFullApi(): Promise<{
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new AuthError(response.status, data.detail || 'Failed to retrieve profile.');
+    throw new AuthError(response.status, data, 'Failed to retrieve profile.');
   }
 
   return mapMeResponse(data);
@@ -421,17 +419,130 @@ export async function getMeApi(): Promise<UserProfile> {
 export async function updateProfileApi(
   payload: ProfileUpdatePayload
 ): Promise<{ profile: UserProfile; settings: OwnAccountSettings }> {
+  const sanitizedPayload: ProfileUpdatePayload = { ...payload };
+  if (
+    typeof sanitizedPayload.avatar_url === 'string' &&
+    sanitizedPayload.avatar_url.trim().toLowerCase().startsWith('data:')
+  ) {
+    delete sanitizedPayload.avatar_url;
+  }
+
   const response = await apiFetch('/api/v1/users/me/profile', {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(sanitizedPayload),
   });
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new AuthError(response.status, data.detail || 'Failed to update profile.');
+    throw new AuthError(response.status, data, 'Failed to update profile.');
   }
 
+  return mapMeResponse(data);
+}
+
+function getUploadErrorFallback(status: number): string {
+  if (status === 413) return 'Profile photo must be 2 MB or smaller.';
+  if (status === 415) return 'Unsupported image format. Please choose a JPEG, PNG, or WebP image.';
+  if (status === 401 || status === 403) return 'Please sign in again to upload a profile photo.';
+  if (status >= 500) return 'Server error while saving your photo. Please try again.';
+  return 'Unable to upload profile photo. Please try again.';
+}
+
+function uploadAvatarWithXhr(
+  url: string,
+  token: string,
+  file: Blob,
+  onProgress: (percent: number) => void
+): Promise<{ status: number; data: unknown }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      let parsed: unknown = {};
+      try {
+        parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+      } catch {
+        parsed = {};
+      }
+      resolve({ status: xhr.status, data: parsed });
+    };
+
+    xhr.onerror = () => {
+      reject(new AuthError(0, 'Network error while uploading profile photo. Please try again.'));
+    };
+
+    const formData = new FormData();
+    formData.append('file', file);
+    xhr.send(formData);
+  });
+}
+
+/**
+ * Upload a profile image via multipart/form-data to POST /api/v1/users/me/avatar.
+ * Persists the image in backend storage + PostgreSQL and returns the updated profile.
+ */
+export async function uploadAvatarApi(
+  file: Blob,
+  onProgress?: (percent: number) => void
+): Promise<{ profile: UserProfile; settings: OwnAccountSettings }> {
+  const url = `${API_BASE_URL}/api/v1/users/me/avatar`;
+
+  if (typeof XMLHttpRequest !== 'undefined' && onProgress) {
+    let token = getAccessToken();
+    if (!token || isTokenExpiringSoon(token)) {
+      try {
+        const refreshed = await refreshApi();
+        token = refreshed.accessToken;
+      } catch (err) {
+        if (err instanceof AuthError && (err.status === 401 || err.status === 403)) {
+          notifySessionExpired();
+        }
+        throw err;
+      }
+    }
+
+    let result = await uploadAvatarWithXhr(url, token, file, onProgress);
+    if (result.status === 401) {
+      try {
+        const refreshed = await refreshApi();
+        result = await uploadAvatarWithXhr(url, refreshed.accessToken, file, onProgress);
+      } catch (err) {
+        if (err instanceof AuthError && (err.status === 401 || err.status === 403)) {
+          notifySessionExpired();
+        }
+        throw err;
+      }
+    }
+
+    if (result.status < 200 || result.status >= 300) {
+      throw new AuthError(result.status, result.data, getUploadErrorFallback(result.status));
+    }
+
+    onProgress(100);
+    return mapMeResponse(result.data);
+  }
+
+  const formData = new FormData();
+  formData.append('file', file);
+  const response = await apiFetch('/api/v1/users/me/avatar', {
+    method: 'POST',
+    body: formData,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new AuthError(response.status, data, getUploadErrorFallback(response.status));
+  }
+  onProgress?.(100);
   return mapMeResponse(data);
 }
 
@@ -452,6 +563,6 @@ export async function changePasswordApi(
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new AuthError(response.status, data.detail || 'Failed to update password.');
+    throw new AuthError(response.status, data, 'Failed to update password.');
   }
 }

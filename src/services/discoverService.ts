@@ -5,6 +5,7 @@
 import type { DiscoverUsersResult } from '../types/domain';
 import { buildApiUrl } from './apiConfig.ts';
 import { apiFetch, getAccessToken } from './authApi.ts';
+import { extractApiErrorMessage } from '../utils/apiError.ts';
 
 export type DiscoverAudienceFilter = 'all' | 'students' | 'professionals';
 export type DiscoverAvailabilityFilter = 'all' | 'online' | 'available';
@@ -46,7 +47,7 @@ export async function discoverUsersApi(
   const res = await apiFetch(url, { method: 'GET', signal });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.detail || 'Could not load Studable members.');
+    throw new Error(extractApiErrorMessage(data, 'Could not load Studable members.'));
   }
 
   return {

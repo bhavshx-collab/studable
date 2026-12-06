@@ -10,26 +10,45 @@ Endpoints:
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
 from redis.asyncio import Redis
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, get_db
 from app.core.redis import get_redis
-from app.models.user import User, UserInterest, UserLanguage, UserSkill
+from app.models.user import User, UserAvatar, UserInterest, UserLanguage, UserSkill
 from app.schemas.auth import UserMeResponse
 from app.services.auth_service import revoke_all_user_sessions
 
 router = APIRouter(tags=["User Settings"])
 
 RESET_TOKEN_TTL = 900  # 15 minutes
+MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB
+_ALLOWED_AVATAR_CONTENT_TYPES = {
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+}
+
+
+def _detect_avatar_mime(data: bytes) -> Optional[str]:
+    """Verify image format strictly by file header magic bytes."""
+    if len(data) >= 3 and data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if len(data) >= 8 and data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 # ── Schemas ──────────────────────────────────────────────────────────────────
@@ -151,6 +170,114 @@ def update_my_profile(
     return UserMeResponse.model_validate(current_user)
 
 
+@router.post("/users/me/avatar", response_model=UserMeResponse, summary="Upload profile picture")
+async def upload_my_avatar(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserMeResponse:
+    """Validate and persistently store the authenticated user's profile picture."""
+    declared_ct = (file.content_type or "").split(";")[0].strip().lower()
+    if declared_ct and declared_ct != "application/octet-stream" and declared_ct not in _ALLOWED_AVATAR_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Unsupported image format. Please upload a JPEG, PNG, or WebP image.",
+        )
+
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while True:
+            chunk = await file.read(65_536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_AVATAR_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="Profile photo must be 2 MB or smaller.",
+                )
+            chunks.append(chunk)
+    finally:
+        await file.close()
+
+    raw = b"".join(chunks)
+    if not raw:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded image file is empty.",
+        )
+
+    detected_mime = _detect_avatar_mime(raw)
+    if detected_mime is None:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Unsupported or corrupted image file. Please upload a valid JPEG, PNG, or WebP image.",
+        )
+
+    digest = hashlib.sha256(raw).hexdigest()
+    now = datetime.now(timezone.utc)
+    existing = db.get(UserAvatar, current_user.id)
+    if existing is None:
+        db.add(
+            UserAvatar(
+                user_id=current_user.id,
+                content_type=detected_mime,
+                data=raw,
+                size_bytes=len(raw),
+                sha256=digest,
+                updated_at=now,
+            )
+        )
+    else:
+        existing.content_type = detected_mime
+        existing.data = raw
+        existing.size_bytes = len(raw)
+        existing.sha256 = digest
+        existing.updated_at = now
+
+    current_user.avatar_url = f"/api/v1/users/{current_user.id}/avatar?v={digest[:12]}"
+    db.commit()
+    db.refresh(current_user)
+    return UserMeResponse.model_validate(current_user)
+
+
+@router.get("/users/{user_id}/avatar", summary="Fetch persisted user profile picture")
+def get_user_avatar(
+    user_id: str,
+    request: Request,
+    v: Optional[str] = None,
+    db: Session = Depends(get_db),
+) -> Response:
+    """Serve stored JPEG/PNG/WebP avatar bytes with strict MIME and cache headers."""
+    user = db.get(User, user_id)
+    if user is None or user.deleted_at is not None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile photo not found.")
+
+    avatar = db.get(UserAvatar, user_id)
+    if avatar is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile photo not found.")
+
+    etag = f'"{avatar.sha256}"'
+    cache_control = (
+        "public, max-age=31536000, immutable"
+        if v
+        else "public, max-age=300, must-revalidate"
+    )
+    headers = {
+        "ETag": etag,
+        "Cache-Control": cache_control,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
+    }
+
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match and if_none_match.strip() == etag:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+
+    return Response(content=avatar.data, media_type=avatar.content_type, headers=headers)
+
+
 # ── Privacy ───────────────────────────────────────────────────────────────────
 
 @router.patch("/users/me/privacy", summary="Update privacy settings")
@@ -183,6 +310,8 @@ async def delete_account(
     current_user.email = f"deleted_{current_user.id}@deleted.invalid"
     current_user.username = f"deleted_{current_user.id[:8]}"
     current_user.password_hash = "DELETED"
+    current_user.avatar_url = None
+    db.query(UserAvatar).filter(UserAvatar.user_id == current_user.id).delete()
     db.commit()
     await revoke_all_user_sessions(current_user.id, db, redis)
     return {"deleted": True}

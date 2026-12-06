@@ -22,6 +22,7 @@ import {
   loginApi,
   registerApi,
   updateProfileApi,
+  uploadAvatarApi,
 } from '../services/authApi';
 import type {
   AccountCategory,
@@ -31,6 +32,7 @@ import type {
   OwnAccountSettings,
   UserProfile,
 } from '../types/domain';
+import { extractApiErrorMessage, validateAvatarFile } from '../utils/apiError';
 import { useTheme } from '../utils/theme';
 
 interface AuthOnboardingPageProps {
@@ -81,6 +83,8 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [category, setCategory] = useState<AccountCategory>('Student');
   const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [headline, setHeadline] = useState('');
   const [bio, setBio] = useState('');
   const [interests, setInterests] = useState<InterestTag[]>(['Technology', 'Career Development']);
@@ -173,25 +177,30 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
     }
   };
 
-  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setOnboardingError('Please choose an image file (PNG, JPG, or WebP).');
+    e.target.value = '';
+    if (!file || uploadingAvatar) return;
+
+    const validationError = validateAvatarFile(file);
+    if (validationError) {
+      setOnboardingError(validationError);
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setOnboardingError('Profile photo must be smaller than 2 MB.');
-      return;
+
+    setUploadingAvatar(true);
+    setUploadProgress(0);
+    setOnboardingError(null);
+    try {
+      const { profile } = await uploadAvatarApi(file, (percent) => setUploadProgress(percent));
+      setAvatarUrl(profile.avatarUrl);
+    } catch (err) {
+      setOnboardingError(
+        extractApiErrorMessage(err, 'Unable to upload profile photo. Please try again.')
+      );
+    } finally {
+      setUploadingAvatar(false);
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAvatarUrl(reader.result);
-        setOnboardingError(null);
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const toggleInterest = (tag: InterestTag) => {
@@ -254,7 +263,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
       onComplete(profile, settings.email || email.trim(), settings);
     } catch (err) {
       setOnboardingError(
-        err instanceof AuthError ? err.detail : 'Failed to save your onboarding details.'
+        extractApiErrorMessage(err, 'Failed to save your onboarding details.')
       );
     } finally {
       setSavingOnboarding(false);
@@ -691,17 +700,19 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept="image/*"
+                        accept="image/jpeg,image/png,image/webp"
                         onChange={handleAvatarUpload}
+                        disabled={uploadingAvatar}
                         className="hidden"
                       />
                       <button
                         type="button"
+                        disabled={uploadingAvatar}
                         onClick={() => fileInputRef.current?.click()}
-                        className="px-3 h-8 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)] font-swiss text-xs font-medium text-[var(--editorial-ink)] inline-flex items-center gap-1.5 cursor-pointer"
+                        className="px-3 h-8 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)] font-swiss text-xs font-medium text-[var(--editorial-ink)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         <Upload className="w-3.5 h-3.5" />
-                        Upload photo
+                        {uploadingAvatar ? `Uploading… ${uploadProgress}%` : 'Upload photo'}
                       </button>
                       <p className="text-[11px] text-[var(--editorial-ink-subtle)]">
                         Optional · PNG, JPG, or WebP up to 2 MB

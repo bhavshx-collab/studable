@@ -5,6 +5,7 @@
 import type { AppNotification, ConnectionRecord, UserProfile } from '../types/domain';
 import { apiFetch, getAccessToken } from './authApi.ts';
 import type { BackendConversation } from './messagingService.ts';
+import { extractApiErrorMessage } from '../utils/apiError.ts';
 
 // ── Connections ───────────────────────────────────────────────────────────────
 
@@ -42,7 +43,7 @@ export async function requestConnectionApi(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.detail || 'Could not send connection request.');
+    throw new Error(extractApiErrorMessage(data, 'Could not send connection request.'));
   }
   return {
     id: data.id,
@@ -62,7 +63,7 @@ export async function acceptConnectionApi(connectionId: string): Promise<Connect
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.detail || 'Could not accept connection request.');
+    throw new Error(extractApiErrorMessage(data, 'Could not accept connection request.'));
   }
   return {
     id: data.id,

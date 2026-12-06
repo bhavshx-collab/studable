@@ -24,6 +24,7 @@ const webrtcApi = await import('../src/services/webrtcApi.ts');
 const matchingSvc = await import('../src/services/matchingService.ts');
 const mediaPerms = await import('../src/utils/mediaPermissions.ts');
 const webrtcStats = await import('../src/utils/webrtcStats.ts');
+const apiError = await import('../src/utils/apiError.ts');
 
 function makeFakeJwt(expOffsetSeconds: number, sub = 'user-123'): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
@@ -725,4 +726,140 @@ test('computeMobileChatHeightPx keeps chat ~35-45% normally and preserves stage 
   const availableKb = 480 - 124;
   assert.ok(kbChat >= 110);
   assert.ok(availableKb - kbChat >= 148);
+});
+
+test('extractApiErrorMessage and AuthError never render [object Object]', () => {
+  const fastApi422 = {
+    detail: [
+      {
+        type: 'string_too_long',
+        loc: ['body', 'avatar_url'],
+        msg: 'String should have at most 500 characters',
+      },
+    ],
+  };
+
+  const extracted422 = apiError.extractApiErrorMessage(fastApi422);
+  assert.doesNotMatch(extracted422, /\[object Object\]/);
+  assert.match(extracted422, /String should have at most 500 characters/);
+
+  const authErrFromArray = new authApi.AuthError(422, fastApi422.detail);
+  assert.doesNotMatch(authErrFromArray.message, /\[object Object\]/);
+  assert.match(authErrFromArray.detail, /String should have at most 500 characters/);
+
+  const axiosStyleErr = { response: { data: { detail: { message: 'Storage failed cleanly' } } } };
+  assert.equal(apiError.extractApiErrorMessage(axiosStyleErr), 'Storage failed cleanly');
+
+  const opaqueErr = new authApi.AuthError(500, { unexpected: { nested: true } }, 'Upload failed.');
+  assert.equal(opaqueErr.message, 'Upload failed.');
+  assert.doesNotMatch(opaqueErr.message, /\[object Object\]/);
+});
+
+test('validateAvatarFile enforces JPEG/PNG/WebP and 2 MB limit', () => {
+  assert.equal(
+    apiError.validateAvatarFile({ type: 'image/jpeg', name: 'me.jpg', size: 1024 }),
+    null
+  );
+  assert.equal(
+    apiError.validateAvatarFile({ type: 'image/png', name: 'me.png', size: 1024 }),
+    null
+  );
+  assert.equal(
+    apiError.validateAvatarFile({ type: 'image/webp', name: 'me.webp', size: 1024 }),
+    null
+  );
+  assert.match(
+    apiError.validateAvatarFile({ type: 'image/svg+xml', name: 'xss.svg', size: 256 }) || '',
+    /Unsupported image format/
+  );
+  assert.match(
+    apiError.validateAvatarFile({ type: 'application/pdf', name: 'doc.pdf', size: 500 }) || '',
+    /Unsupported image format/
+  );
+  assert.match(
+    apiError.validateAvatarFile({ type: 'image/png', name: 'huge.png', size: 2 * 1024 * 1024 + 1 }) || '',
+    /2 MB or smaller/
+  );
+});
+
+test('uploadAvatarApi sends multipart/form-data with auth, retries 401 once, and extracts structured errors', async () => {
+  const originalFetch = globalThis.fetch;
+  let uploadAttempts = 0;
+
+  globalThis.fetch = (async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.endsWith('/api/v1/auth/refresh')) {
+      return new Response(JSON.stringify({ access_token: makeFakeJwt(900, 'u-avatar') }), { status: 200 });
+    }
+    if (url.endsWith('/api/v1/users/me/avatar')) {
+      uploadAttempts += 1;
+      assert.equal(init?.method, 'POST');
+      assert.ok(init?.body instanceof FormData);
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.has('Content-Type'), false);
+      assert.match(headers.get('Authorization') || '', /^Bearer /);
+
+      if (uploadAttempts === 1) {
+        return new Response(JSON.stringify({ detail: 'Token expired' }), { status: 401 });
+      }
+      if (uploadAttempts === 2) {
+        return new Response(
+          JSON.stringify({
+            id: 'u-avatar',
+            username: 'alice',
+            email: 'alice@example.com',
+            display_name: 'Alice',
+            category: 'Student',
+            headline: 'CS Student',
+            bio: '',
+            avatar_url: '/api/v1/users/u-avatar/avatar?v=abc123def456',
+            is_verified: true,
+            is_suspended: false,
+            role: 'member',
+            show_online_status: true,
+            allow_random_discovery: true,
+            preferred_audience: 'Anyone',
+            preferred_language: 'English',
+            default_matching_mode: 'interest',
+            notify_connection_requests: true,
+            notify_messages: true,
+            interests: [],
+            skills: [],
+            languages: ['English'],
+            connection_count: 0,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({ detail: [{ loc: ['body', 'file'], msg: 'File too large' }] }),
+        { status: 413 }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    authApi.setAccessToken(makeFakeJwt(900, 'u-avatar'));
+    const blob = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type: 'image/jpeg' });
+    const res = await authApi.uploadAvatarApi(blob);
+    assert.equal(uploadAttempts, 2);
+    assert.equal(
+      res.profile.avatarUrl,
+      'https://studableapi-production.up.railway.app/api/v1/users/u-avatar/avatar?v=abc123def456'
+    );
+
+    await assert.rejects(
+      () => authApi.uploadAvatarApi(blob),
+      (err: unknown) => {
+        assert.ok(err instanceof authApi.AuthError);
+        assert.doesNotMatch(err.message, /\[object Object\]/);
+        assert.match(err.message, /File too large/);
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    authApi.setAccessToken(null);
+  }
 });

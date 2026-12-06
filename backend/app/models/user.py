@@ -19,6 +19,8 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -124,6 +126,9 @@ class User(Base):
         "Block", foreign_keys="Block.blocked_id",
         back_populates="blocked_user", cascade="all, delete-orphan"
     )
+    avatar_record: Mapped["UserAvatar | None"] = relationship(
+        "UserAvatar", back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
 
     __table_args__ = (
         CheckConstraint("role IN ('member', 'admin')", name="ck_users_role"),
@@ -189,6 +194,32 @@ class UserLanguage(Base):
     language: Mapped[str] = mapped_column(String(32), primary_key=True)
 
     user: Mapped[User] = relationship("User", back_populates="languages")
+
+
+# ── user_avatars ──────────────────────────────────────────────────────────────
+
+class UserAvatar(Base):
+    """Persistent binary storage for uploaded user profile pictures."""
+
+    __tablename__ = "user_avatars"
+
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    content_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped[User] = relationship("User", back_populates="avatar_record")
 
 
 # Avoid circular import — imported here after User is defined

@@ -10,6 +10,7 @@ import type { PresenceStatus } from '../types/domain';
 import { WS_BASE_URL } from './apiConfig.ts';
 import { apiFetch, ensureValidAccessToken, getAccessToken } from './authApi.ts';
 import { getWsTicket } from './matchingService.ts';
+import { extractApiErrorMessage } from '../utils/apiError.ts';
 
 // ── REST API functions ────────────────────────────────────────────────────────
 
@@ -60,7 +61,7 @@ export async function setMyPresence(
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Failed to update presence' }));
-    throw new Error(err.detail || 'Failed to update presence');
+    throw new Error(extractApiErrorMessage(err, 'Failed to update presence'));
   }
 
   const data = await res.json();

@@ -7,6 +7,7 @@
 
 import { buildApiUrl } from './apiConfig.ts';
 import { apiFetch } from './authApi.ts';
+import { extractApiErrorMessage } from '../utils/apiError.ts';
 
 export interface IceServer {
   urls: string | string[];
@@ -37,7 +38,7 @@ export async function getIceServers(relayOnly = false): Promise<IceConfig> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Failed to fetch ICE servers' }));
-    throw new Error(err.detail || 'Failed to fetch ICE servers');
+    throw new Error(extractApiErrorMessage(err, 'Failed to fetch ICE servers'));
   }
   return res.json();
 }

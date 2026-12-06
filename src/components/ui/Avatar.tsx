@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { API_BASE_URL } from '../../services/apiConfig';
+import { resolveAvatarUrl } from '../../utils/apiError';
 
 interface AvatarProps {
   name: string;
@@ -38,15 +40,23 @@ function getInitials(name: string): string {
 
 export const Avatar: React.FC<AvatarProps> = ({ name, src, size = 'md', online }) => {
   const safeName = name || 'Studable Member';
+  const resolvedSrc = resolveAvatarUrl(src, API_BASE_URL);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [resolvedSrc]);
+
   const paletteIndex =
     safeName.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % tonePalette.length;
 
   return (
     <div className="relative inline-flex shrink-0 select-none">
-      {src ? (
+      {resolvedSrc && !imgError ? (
         <img
-          src={src}
+          src={resolvedSrc}
           alt={safeName}
+          onError={() => setImgError(true)}
           className={`${sizeMap[size]} rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-subtle)]`}
         />
       ) : (

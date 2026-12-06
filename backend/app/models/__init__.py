@@ -8,7 +8,7 @@ All model modules must be imported here so that:
 Import order: User first (referenced by all others), then supporting tables.
 """
 
-from app.models.user import User, UserInterest, UserSkill, UserLanguage  # noqa: F401
+from app.models.user import User, UserAvatar, UserInterest, UserSkill, UserLanguage  # noqa: F401
 from app.models.auth import RefreshToken                                   # noqa: F401
 from app.models.connection import Connection                               # noqa: F401
 from app.models.conversation import Conversation                           # noqa: F401
