@@ -27,7 +27,7 @@ import type {
 
 interface DashboardPageProps {
   currentUser: UserProfile;
-  liveOnlineCount: number | null;
+  liveOnlineCount?: number | null;
   suggestedPeers: UserProfile[];
   recentConnections: ConnectionRecord[];
   onStartRandomConnect: () => void;
@@ -45,7 +45,6 @@ function getTimeGreeting(): string {
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   currentUser,
-  liveOnlineCount,
   recentConnections,
   onStartRandomConnect,
   onExploreInterests,
@@ -130,22 +129,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-2 self-start sm:self-auto px-3 py-1.5 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-xs font-swiss text-[var(--editorial-ink-muted)]">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              liveOnlineCount !== null ? 'bg-emerald-500' : 'bg-[var(--editorial-ink-subtle)]'
-            }`}
-          />
-          {liveOnlineCount !== null ? (
-            <span>
-              <strong className="text-[var(--editorial-ink)] font-semibold tabular-nums">
-                {liveOnlineCount}
-              </strong>{' '}
-              {liveOnlineCount === 1 ? 'person' : 'people'} online now
-            </span>
-          ) : (
-            <span>Checking availability...</span>
-          )}
+        <div className="inline-flex items-center gap-2 self-start sm:self-auto px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-xs font-swiss text-[var(--editorial-ink)] whitespace-nowrap">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+          <span className="font-medium">Live matching</span>
         </div>
       </header>
 

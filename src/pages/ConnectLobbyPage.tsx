@@ -55,7 +55,7 @@ interface ConnectLobbyPageProps {
   defaultTopic?: string;
   defaultLanguage?: string;
   defaultInterests?: InterestTag[];
-  liveOnlineCount: number | null;
+  liveOnlineCount?: number | null;
   webrtcConfig: WebRTCConfig | null;
   webrtcConfigLoading: boolean;
   isAdultVerified?: boolean;
@@ -94,7 +94,6 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   defaultTopic = '',
   defaultLanguage = 'English',
   defaultInterests = [],
-  liveOnlineCount,
   webrtcConfig,
   webrtcConfigLoading,
   isMinor = false,
@@ -562,29 +561,17 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto text-xs font-swiss">
-          <span className="inline-flex items-center gap-2 px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-[var(--editorial-ink-muted)]">
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                liveOnlineCount !== null ? 'bg-emerald-500' : 'bg-[var(--editorial-ink-subtle)]'
-              }`}
-            />
-            {liveOnlineCount !== null ? (
-              <span>
-                <strong className="text-[var(--editorial-ink)] tabular-nums">
-                  {liveOnlineCount}
-                </strong>{' '}
-                online
-              </span>
-            ) : (
-              <span>Syncing</span>
-            )}
+          <span className="inline-flex items-center gap-2 px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-[var(--editorial-ink)] whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+            <span className="font-medium">Live matching</span>
           </span>
 
-          <span className="inline-flex items-center gap-2 px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-bg)] text-[var(--editorial-ink-subtle)]">
+          <span className="inline-flex items-center gap-2 px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-bg)] text-[var(--editorial-ink-subtle)] whitespace-nowrap">
             <span
-              className={`w-1.5 h-1.5 rounded-full ${
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                 wsConnected ? 'bg-emerald-500' : 'bg-amber-500'
               }`}
+              aria-hidden="true"
             />
             {wsConnected ? 'Queue ready' : 'Reconnecting'}
           </span>

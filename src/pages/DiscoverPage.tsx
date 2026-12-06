@@ -31,7 +31,7 @@ import type {
 interface DiscoverPageProps {
   connections: ConnectionRecord[];
   blockedUserIds: string[];
-  liveOnlineCount: number | null;
+  liveOnlineCount?: number | null;
   onViewProfile: (peer: UserProfile) => void;
   onRequestConnection: (peer: UserProfile) => Promise<void> | void;
   onAcceptConnection: (connectionId: string) => Promise<void> | void;
@@ -70,7 +70,6 @@ function getPresenceMeta(status?: PresenceStatus): {
 export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   connections,
   blockedUserIds,
-  liveOnlineCount,
   onViewProfile,
   onRequestConnection,
   onAcceptConnection,
@@ -302,22 +301,9 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-          <div className="inline-flex items-center gap-2 px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-xs font-swiss text-[var(--editorial-ink-muted)]">
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                liveOnlineCount !== null ? 'bg-emerald-500' : 'bg-[var(--editorial-ink-subtle)]'
-              }`}
-            />
-            {liveOnlineCount !== null ? (
-              <span>
-                <strong className="text-[var(--editorial-ink)] tabular-nums">
-                  {liveOnlineCount}
-                </strong>{' '}
-                online
-              </span>
-            ) : (
-              <span>Syncing</span>
-            )}
+          <div className="inline-flex items-center gap-2 px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-xs font-swiss text-[var(--editorial-ink)] whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+            <span className="font-medium">Live matching</span>
           </div>
 
           <button
