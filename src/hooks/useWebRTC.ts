@@ -16,6 +16,11 @@ import {
   classifyMediaError,
   requestUserMediaForMode,
 } from '../utils/mediaPermissions';
+import {
+  EMPTY_MEDIA_DIAGNOSTICS,
+  parseWebRTCStats,
+  type WebRTCMediaDiagnostics,
+} from '../utils/webrtcStats';
 
 export type CallMode = ConversationMode;
 
@@ -42,7 +47,9 @@ export interface UseWebRTCOptions {
 export interface UseWebRTCReturn {
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remoteTrackTick: number;
   connectionState: WebRTCConnectionState;
+  mediaStats: WebRTCMediaDiagnostics;
   isMuted: boolean;
   isCameraOff: boolean;
   hasMultipleCameras: boolean;
@@ -65,7 +72,9 @@ export function useWebRTC({
 }: UseWebRTCOptions): UseWebRTCReturn {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remoteTrackTick, setRemoteTrackTick] = useState(0);
   const [connectionState, setConnectionState] = useState<WebRTCConnectionState>('idle');
+  const [mediaStats, setMediaStats] = useState<WebRTCMediaDiagnostics>(EMPTY_MEDIA_DIAGNOSTICS);
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
@@ -73,11 +82,14 @@ export function useWebRTC({
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const isOffererRef = useRef(false);
   const facingModeRef = useRef<'user' | 'environment'>('user');
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const disconnectGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedOfferRef = useRef(false);
+  const iceRestartAttemptedRef = useRef(false);
 
   const onRemoteStreamRef = useRef(onRemoteStream);
   onRemoteStreamRef.current = onRemoteStream;
@@ -96,6 +108,10 @@ export function useWebRTC({
       clearTimeout(disconnectGraceTimerRef.current);
       disconnectGraceTimerRef.current = null;
     }
+    if (statsIntervalRef.current) {
+      clearInterval(statsIntervalRef.current);
+      statsIntervalRef.current = null;
+    }
     localStreamRef.current?.getTracks().forEach((t) => {
       try {
         t.stop();
@@ -104,8 +120,11 @@ export function useWebRTC({
       }
     });
     localStreamRef.current = null;
+    remoteStreamRef.current = null;
     setLocalStream(null);
     setRemoteStream(null);
+    setRemoteTrackTick(0);
+    setMediaStats(EMPTY_MEDIA_DIAGNOSTICS);
 
     if (pcRef.current) {
       try {
@@ -121,6 +140,7 @@ export function useWebRTC({
     }
     pendingIceRef.current = [];
     startedOfferRef.current = false;
+    iceRestartAttemptedRef.current = false;
   }, []);
 
   const flushPendingIceCandidates = useCallback(async (pc: RTCPeerConnection) => {
@@ -173,27 +193,52 @@ export function useWebRTC({
         };
       }
 
-      const pc = new RTCPeerConnection(iceConfig);
+      const pc = new RTCPeerConnection({
+        ...iceConfig,
+        iceCandidatePoolSize: iceConfig.iceCandidatePoolSize ?? 10,
+      });
 
       if (stream) {
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
       }
 
+      // Ensure receive transceivers exist explicitly on iOS Safari / Android Chrome
+      const transceivers = typeof pc.getTransceivers === 'function' ? pc.getTransceivers() : [];
+      if (mode !== 'text_chat' && !transceivers.some((t) => t.sender?.track?.kind === 'audio' || t.receiver?.track?.kind === 'audio')) {
+        pc.addTransceiver('audio', { direction: 'sendrecv' });
+      }
+      if (mode === 'video_call' && !transceivers.some((t) => t.sender?.track?.kind === 'video' || t.receiver?.track?.kind === 'video')) {
+        pc.addTransceiver('video', { direction: 'sendrecv' });
+      }
+
       const remote = new MediaStream();
+      remoteStreamRef.current = remote;
       pc.ontrack = (ev) => {
-        if (ev.streams[0]) {
-          ev.streams[0].getTracks().forEach((t) => {
-            if (!remote.getTracks().some((existing) => existing.id === t.id)) {
-              remote.addTrack(t);
-            }
-          });
-        } else if (ev.track) {
-          if (!remote.getTracks().some((existing) => existing.id === ev.track.id)) {
-            remote.addTrack(ev.track);
-          }
+        const stableRemote = remoteStreamRef.current || remote;
+        const incomingTracks: MediaStreamTrack[] = [];
+        if (ev.streams && ev.streams[0]) {
+          incomingTracks.push(...ev.streams[0].getTracks());
         }
-        setRemoteStream(new MediaStream(remote.getTracks()));
-        onRemoteStreamRef.current?.(remote);
+        if (ev.track && !incomingTracks.some((t) => t.id === ev.track.id)) {
+          incomingTracks.push(ev.track);
+        }
+
+        for (const track of incomingTracks) {
+          if (!stableRemote.getTracks().some((existing) => existing.id === track.id)) {
+            stableRemote.addTrack(track);
+          }
+          track.onunmute = () => {
+            setRemoteTrackTick((n) => n + 1);
+          };
+          track.onended = () => {
+            setRemoteTrackTick((n) => n + 1);
+          };
+        }
+
+        // Keep ONE stable MediaStream instance so mobile play() isn't aborted when 2nd track arrives
+        setRemoteStream(stableRemote);
+        setRemoteTrackTick((n) => n + 1);
+        onRemoteStreamRef.current?.(stableRemote);
       };
 
       pc.onicecandidate = (ev) => {
@@ -202,35 +247,74 @@ export function useWebRTC({
         }
       };
 
-      pc.onconnectionstatechange = () => {
-        const st = pc.connectionState;
-        if (st === 'connected') {
+      const handleTransportState = (st: RTCPeerConnectionState | RTCIceConnectionState) => {
+        if (st === 'connected' || st === 'completed') {
+          iceRestartAttemptedRef.current = false;
           if (disconnectGraceTimerRef.current) {
             clearTimeout(disconnectGraceTimerRef.current);
             disconnectGraceTimerRef.current = null;
           }
           setState('connected');
-        } else if (st === 'connecting') {
+        } else if (st === 'connecting' || st === 'checking') {
           setState('connecting');
         } else if (st === 'disconnected') {
           setState('reconnecting');
           if (!disconnectGraceTimerRef.current) {
             disconnectGraceTimerRef.current = setTimeout(() => {
-              if (pcRef.current && pcRef.current.connectionState !== 'connected') {
+              if (
+                pcRef.current &&
+                pcRef.current.connectionState !== 'connected' &&
+                pcRef.current.iceConnectionState !== 'connected' &&
+                pcRef.current.iceConnectionState !== 'completed'
+              ) {
                 setState('failed');
               }
-            }, 6000);
+            }, 8000);
           }
         } else if (st === 'failed') {
+          if (
+            isOffererRef.current &&
+            !iceRestartAttemptedRef.current &&
+            conversationId &&
+            typeof pc.restartIce === 'function'
+          ) {
+            iceRestartAttemptedRef.current = true;
+            setState('reconnecting');
+            try {
+              pc.restartIce();
+              void pc
+                .createOffer({ iceRestart: true })
+                .then((offer) => pc.setLocalDescription(offer).then(() => offer))
+                .then((offer) => signalingService.sendOffer(conversationId, offer))
+                .catch(() => setState('failed'));
+              return;
+            } catch {
+              // Fall through to failed state
+            }
+          }
           setState('failed');
         } else if (st === 'closed') {
           setState('ended');
         }
       };
 
+      pc.onconnectionstatechange = () => handleTransportState(pc.connectionState);
+      pc.oniceconnectionstatechange = () => handleTransportState(pc.iceConnectionState);
+
+      if (statsIntervalRef.current) clearInterval(statsIntervalRef.current);
+      statsIntervalRef.current = setInterval(async () => {
+        if (!pcRef.current || pcRef.current.connectionState === 'closed') return;
+        try {
+          const report = await pcRef.current.getStats();
+          setMediaStats(parseWebRTCStats(report));
+        } catch {
+          // Ignore transient stats errors
+        }
+      }, 1500);
+
       return pc;
     },
-    [conversationId, relayOnly, signalingService, setState]
+    [conversationId, mode, relayOnly, signalingService, setState]
   );
 
   const hangup = useCallback(() => {
@@ -323,13 +407,25 @@ export function useWebRTC({
 
     const offOffer = signalingService.on('signal.offer', async (msg) => {
       const payload = msg as { sdp?: RTCSessionDescriptionInit; conversation_id?: string };
-      if (payload.conversation_id !== conversationId || !payload.sdp || !pcRef.current) return;
+      const pc = pcRef.current;
+      if (payload.conversation_id !== conversationId || !payload.sdp || !pc) return;
       try {
         setState('connecting');
-        await pcRef.current.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-        await flushPendingIceCandidates(pcRef.current);
-        const answer = await pcRef.current.createAnswer();
-        await pcRef.current.setLocalDescription(answer);
+        // Polite peer rollback prevents glare failure when both peers reconnect or offer together
+        if (pc.signalingState !== 'stable') {
+          if (isOffererRef.current) {
+            return;
+          }
+          await Promise.all([
+            pc.setLocalDescription({ type: 'rollback' }),
+            pc.setRemoteDescription(new RTCSessionDescription(payload.sdp)),
+          ]);
+        } else {
+          await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+        }
+        await flushPendingIceCandidates(pc);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
         signalingService.sendAnswer(conversationId, answer);
       } catch {
         setState('failed');
@@ -381,6 +477,18 @@ export function useWebRTC({
       onCallEndedRef.current?.('declined');
     });
     cleanups.push(offDeclined);
+
+    const offReconnect = signalingService.onConnectionChange((connected) => {
+      if (
+        connected &&
+        pcRef.current &&
+        pcRef.current.connectionState !== 'connected' &&
+        pcRef.current.connectionState !== 'closed'
+      ) {
+        signalingService.sendReady(conversationId);
+      }
+    });
+    cleanups.push(offReconnect);
 
     return () => {
       cleanups.forEach((c) => c());
@@ -459,7 +567,9 @@ export function useWebRTC({
   return {
     localStream,
     remoteStream,
+    remoteTrackTick,
     connectionState,
+    mediaStats,
     isMuted,
     isCameraOff,
     hasMultipleCameras,

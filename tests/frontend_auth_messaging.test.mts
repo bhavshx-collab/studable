@@ -23,6 +23,7 @@ const discoverSvc = await import('../src/services/discoverService.ts');
 const webrtcApi = await import('../src/services/webrtcApi.ts');
 const matchingSvc = await import('../src/services/matchingService.ts');
 const mediaPerms = await import('../src/utils/mediaPermissions.ts');
+const webrtcStats = await import('../src/utils/webrtcStats.ts');
 
 function makeFakeJwt(expOffsetSeconds: number, sub = 'user-123'): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
@@ -682,4 +683,46 @@ test('matchingWs uses fresh single-use tickets on every connect/reconnect and em
     (globalThis as { WebSocket?: unknown }).WebSocket = originalWs;
     authApi.setAccessToken(null);
   }
+});
+
+test('parseWebRTCStats distinguishes incoming RTP delivery from browser playback block', () => {
+  const blockedStats = webrtcStats.parseWebRTCStats([
+    { id: 'c1', type: 'local-candidate', candidateType: 'host' },
+    { id: 'c2', type: 'remote-candidate', candidateType: 'srflx' },
+    {
+      id: 'cp1',
+      type: 'candidate-pair',
+      nominated: true,
+      state: 'succeeded',
+      localCandidateId: 'c1',
+      remoteCandidateId: 'c2',
+    },
+    { id: 'a1', type: 'inbound-rtp', kind: 'audio', bytesReceived: 4200, packetsReceived: 32 },
+    { id: 'v1', type: 'inbound-rtp', kind: 'video', bytesReceived: 65000, packetsReceived: 80, framesDecoded: 25 },
+  ]);
+
+  assert.equal(blockedStats.hasIncomingAudio, true);
+  assert.equal(blockedStats.hasIncomingVideo, true);
+  assert.equal(blockedStats.localCandidateType, 'host');
+  assert.equal(blockedStats.remoteCandidateType, 'srflx');
+  assert.equal(webrtcStats.diagnoseMediaPlayback(blockedStats, true, true), 'playback_blocked');
+  assert.equal(webrtcStats.diagnoseMediaPlayback(blockedStats, false, true), 'receiving');
+
+  const emptyStats = webrtcStats.parseWebRTCStats([]);
+  assert.equal(emptyStats.hasIncomingMedia, false);
+  assert.equal(webrtcStats.diagnoseMediaPlayback(emptyStats, false, false), 'no_incoming_media');
+});
+
+test('computeMobileChatHeightPx keeps chat ~35-45% normally and preserves stage visibility with keyboard open', () => {
+  // Normal 844px mobile viewport (header+footer ~124px -> 720px available stage)
+  const normalChat = webrtcStats.computeMobileChatHeightPx(844);
+  const availableNormal = 844 - 124;
+  assert.ok(normalChat >= availableNormal * 0.35 && normalChat <= availableNormal * 0.45);
+  assert.ok(availableNormal - normalChat >= 148);
+
+  // Mobile keyboard open (visualViewport shrinks to 480px)
+  const kbChat = webrtcStats.computeMobileChatHeightPx(480);
+  const availableKb = 480 - 124;
+  assert.ok(kbChat >= 110);
+  assert.ok(availableKb - kbChat >= 148);
 });

@@ -3,6 +3,8 @@ import {
   Ban,
   Camera,
   CameraOff,
+  ChevronDown,
+  ChevronUp,
   Flag,
   MessageSquare,
   Mic,
@@ -14,6 +16,7 @@ import {
   SkipForward,
   UserCheck,
   UserPlus,
+  Volume2,
   X,
 } from 'lucide-react';
 import { StudableLogo } from '../components/brand/StudableLogo';
@@ -23,6 +26,10 @@ import { Modal } from '../components/ui/Modal';
 import { useWebRTC, WebRTCConnectionState } from '../hooks/useWebRTC';
 import { formatMessageTimestamp } from '../services/messagingService';
 import { signalingService } from '../services/signalingService';
+import {
+  computeMobileChatHeightPx,
+  diagnoseMediaPlayback,
+} from '../utils/webrtcStats';
 import type { ChatMessage, ConversationMode, UserProfile } from '../types/domain';
 
 export interface ActiveCallInfo {
@@ -101,7 +108,9 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
   const {
     localStream,
     remoteStream,
+    remoteTrackTick,
     connectionState,
+    mediaStats,
     isMuted,
     isCameraOff,
     hasMultipleCameras,
@@ -124,17 +133,54 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
 
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatMinimized, setChatMinimized] = useState(false);
   const [unreadChat, setUnreadChat] = useState(0);
   const [draft, setDraft] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [elementPaused, setElementPaused] = useState(false);
+  const [mediaStallHint, setMediaStallHint] = useState(false);
+  const [viewportMetrics, setViewportMetrics] = useState<{
+    height: number;
+    offsetTop: number;
+    isMobile: boolean;
+  }>(() => ({
+    height: typeof window !== 'undefined' ? window.visualViewport?.height ?? window.innerHeight : 800,
+    offsetTop: typeof window !== 'undefined' ? window.visualViewport?.offsetTop ?? 0 : 0,
+    isMobile: typeof window !== 'undefined' ? window.innerWidth < 640 : false,
+  }));
   const [reportOpen, setReportOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
   const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
   const [reportDetails, setReportDetails] = useState('');
   const seenMsgCountRef = useRef(messages.length);
 
+  // Track mobile VisualViewport so keyboard open/close resizes smoothly without full-screen shift
+  useEffect(() => {
+    const updateViewport = () => {
+      const vv = window.visualViewport;
+      setViewportMetrics({
+        height: vv ? Math.round(vv.height) : window.innerHeight,
+        offsetTop: vv ? Math.round(vv.offsetTop) : 0,
+        isMobile: window.innerWidth < 640,
+      });
+    };
+    updateViewport();
+    window.addEventListener('resize', updateViewport);
+    window.visualViewport?.addEventListener('resize', updateViewport);
+    window.visualViewport?.addEventListener('scroll', updateViewport);
+    return () => {
+      window.removeEventListener('resize', updateViewport);
+      window.visualViewport?.removeEventListener('resize', updateViewport);
+      window.visualViewport?.removeEventListener('scroll', updateViewport);
+    };
+  }, []);
+
   useEffect(() => {
     setElapsedSec(0);
+    setAutoplayBlocked(false);
+    setElementPaused(false);
+    setMediaStallHint(false);
     void startCall();
     return () => {
       hangup();
@@ -142,19 +188,76 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
   }, [callInfo.conversationId, startCall, hangup]);
 
   useEffect(() => {
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = localStream;
+    const el = localVideoRef.current;
+    if (!el) return;
+    if (el.srcObject !== localStream) {
+      el.srcObject = localStream;
+    }
+    if (localStream) {
+      void el.play().catch(() => {});
     }
   }, [localStream]);
 
+  const attemptRemotePlayback = React.useCallback(async (el: HTMLMediaElement | null) => {
+    if (!el || !el.srcObject) return;
+    el.muted = false;
+    el.volume = 1;
+    try {
+      await el.play();
+      setAutoplayBlocked(false);
+      setElementPaused(false);
+    } catch (err) {
+      const name = (err as { name?: string })?.name;
+      if (name === 'NotAllowedError') {
+        setAutoplayBlocked(true);
+        setElementPaused(true);
+      }
+    }
+  }, []);
+
   useEffect(() => {
-    if (callInfo.mode === 'video_call' && remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = remoteStream;
+    const activeRemoteEl =
+      callInfo.mode === 'video_call' ? remoteVideoRef.current : remoteAudioRef.current;
+    if (!activeRemoteEl) return;
+
+    if (activeRemoteEl.srcObject !== remoteStream) {
+      activeRemoteEl.srcObject = remoteStream;
     }
-    if (callInfo.mode === 'audio_call' && remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = remoteStream;
+    if (remoteStream && remoteStream.getTracks().length > 0) {
+      void attemptRemotePlayback(activeRemoteEl);
     }
-  }, [callInfo.mode, remoteStream]);
+  }, [attemptRemotePlayback, callInfo.mode, remoteStream, remoteTrackTick]);
+
+  // Detect stalled incoming media when transport is connected but 0 RTP bytes arrive
+  useEffect(() => {
+    if (connectionState !== 'connected' || mediaStats.hasIncomingMedia || conversationEnded) {
+      setMediaStallHint(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!mediaStats.hasIncomingMedia) {
+        setMediaStallHint(true);
+      }
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [connectionState, conversationEnded, mediaStats.hasIncomingMedia]);
+
+  const unlockRemotePlayback = () => {
+    const targets = [remoteVideoRef.current, remoteAudioRef.current].filter(
+      (el): el is HTMLMediaElement => Boolean(el && el.srcObject)
+    );
+    for (const el of targets) {
+      el.muted = false;
+      el.volume = 1;
+      void el.play().then(
+        () => {
+          setAutoplayBlocked(false);
+          setElementPaused(false);
+        },
+        () => {}
+      );
+    }
+  };
 
   useEffect(() => {
     if (connectionState !== 'connected' || conversationEnded) return;
@@ -163,7 +266,7 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
   }, [connectionState, conversationEnded]);
 
   useEffect(() => {
-    if (chatOpen) {
+    if (chatOpen && !chatMinimized) {
       setUnreadChat(0);
       seenMsgCountRef.current = messages.length;
       chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -171,7 +274,7 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
       setUnreadChat((prev) => prev + (messages.length - seenMsgCountRef.current));
       seenMsgCountRef.current = messages.length;
     }
-  }, [chatOpen, messages.length]);
+  }, [chatMinimized, chatOpen, messages.length]);
 
   const formatDuration = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -205,8 +308,22 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
       ? 'bg-rose-400'
       : 'bg-amber-400';
 
+  const hasRemoteTracks = Boolean(remoteStream && remoteStream.getTracks().length > 0);
+  const playbackDiagnosis = diagnoseMediaPlayback(mediaStats, elementPaused, hasRemoteTracks);
+  const showPlayUnlockBanner =
+    !conversationEnded &&
+    (autoplayBlocked || (playbackDiagnosis === 'playback_blocked' && hasRemoteTracks));
+  const mobileChatHeightPx = computeMobileChatHeightPx(viewportMetrics.height);
+
   return (
-    <div className="fixed inset-0 z-50 bg-[#141413] text-[#F5F2EA] flex flex-col font-inter">
+    <div
+      style={
+        viewportMetrics.isMobile
+          ? { height: `${viewportMetrics.height}px`, top: `${viewportMetrics.offsetTop}px` }
+          : undefined
+      }
+      className="fixed inset-x-0 top-0 sm:inset-0 h-[100dvh] z-50 bg-[#141413] text-[#F5F2EA] flex flex-col font-inter overflow-hidden"
+    >
       {/* Slim Editorial Studio Bar */}
       <header className="h-14 px-4 sm:px-6 border-b border-white/12 bg-[#141413] flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
@@ -298,9 +415,9 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
         </div>
       </header>
 
-      {/* Main Call Stage + Collapsible Side Chat */}
-      <div className="flex-1 flex min-h-0 relative overflow-hidden">
-        <div className="flex-1 relative flex items-center justify-center p-4 sm:p-6 min-w-0">
+      {/* Main Call Stage + Collapsible Side/Bottom Chat */}
+      <div className="flex-1 flex flex-col sm:flex-row min-h-0 relative overflow-hidden">
+        <div className="flex-1 relative flex items-center justify-center p-2 sm:p-6 min-w-0 min-h-[140px] sm:min-h-0">
           {permissionError ? (
             <div className="max-w-md border border-white/15 bg-[#1C1C1A] p-6 sm:p-7 space-y-4">
               <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[#6F95FF]">
@@ -333,19 +450,56 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
                 ref={remoteVideoRef}
                 autoPlay
                 playsInline
-                className={`w-full h-full object-cover ${remoteStream ? 'block' : 'hidden'}`}
+                onLoadedMetadata={() => void attemptRemotePlayback(remoteVideoRef.current)}
+                onCanPlay={() => void attemptRemotePlayback(remoteVideoRef.current)}
+                onPlaying={() => {
+                  setAutoplayBlocked(false);
+                  setElementPaused(false);
+                }}
+                onPause={() => {
+                  if (remoteVideoRef.current?.srcObject && !conversationEnded) {
+                    setElementPaused(true);
+                  }
+                }}
+                className={`w-full h-full object-cover transition-opacity duration-200 ${
+                  hasRemoteTracks ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
               />
 
-              {connectionState === 'reconnecting' && remoteStream && (
-                <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-[#141413]/90 border border-amber-400/40 text-amber-200 text-xs font-swiss">
+              {connectionState === 'reconnecting' && hasRemoteTracks && (
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-[#141413]/90 border border-amber-400/40 text-amber-200 text-xs font-swiss z-10">
                   Reconnecting media stream...
                 </div>
               )}
 
-              {!remoteStream && (
-                <div className="text-center space-y-4 px-6 max-w-sm">
+              {showPlayUnlockBanner && (
+                <button
+                  type="button"
+                  onClick={unlockRemotePlayback}
+                  className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-2 bg-[#244FC5] hover:bg-[#1C3FA3] text-white text-xs font-swiss font-medium border border-white/25 shadow-lg inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Volume2 className="w-4 h-4" />
+                  Tap to enable audio &amp; video
+                </button>
+              )}
+
+              {mediaStallHint && !showPlayUnlockBanner && !conversationEnded && (
+                <div className="absolute bottom-3 left-3 z-10 px-3 py-1.5 bg-[#141413]/90 border border-white/20 text-[#C8C4BA] text-[11px] font-swiss flex items-center gap-2">
+                  <span>Waiting for peer media stream</span>
+                  <button
+                    type="button"
+                    onClick={() => void startCall()}
+                    className="text-[#6F95FF] hover:underline cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {!hasRemoteTracks && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center space-y-3 px-6">
                   <Avatar name={callInfo.peer.displayName} src={callInfo.peer.avatarUrl} size="xl" />
-                  <div className="space-y-1">
+                  <div className="space-y-1 max-w-sm">
                     <p className="font-swiss font-semibold text-base text-[#F5F2EA]">
                       {callInfo.peer.displayName}
                     </p>
@@ -370,18 +524,18 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
               )}
 
               {/* Local Camera PiP */}
-              <div className="absolute bottom-4 right-4 w-32 sm:w-44 aspect-video border border-white/25 bg-[#141413] overflow-hidden shadow-lg">
+              <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 w-24 sm:w-44 aspect-video border border-white/25 bg-[#141413] overflow-hidden shadow-lg z-10">
                 <video
                   ref={localVideoRef}
                   autoPlay
                   playsInline
                   muted
                   className={`w-full h-full object-cover -scale-x-100 ${
-                    localStream && !isCameraOff ? 'block' : 'hidden'
+                    localStream && !isCameraOff ? 'opacity-100' : 'opacity-0 pointer-events-none'
                   }`}
                 />
                 {(!localStream || isCameraOff) && (
-                  <div className="w-full h-full flex items-center justify-center text-[11px] font-swiss text-[#A19D94]">
+                  <div className="absolute inset-0 flex items-center justify-center text-[11px] font-swiss text-[#A19D94]">
                     Camera off
                   </div>
                 )}
@@ -389,12 +543,28 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
             </div>
           ) : (
             /* Audio Call Stage */
-            <div className="w-full max-w-md border border-white/15 bg-[#1C1C1A] p-8 sm:p-10 text-center space-y-5">
-              <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+            <div className="w-full max-w-md border border-white/15 bg-[#1C1C1A] p-5 sm:p-10 text-center space-y-4 sm:space-y-5 relative">
+              <audio
+                ref={remoteAudioRef}
+                autoPlay
+                playsInline
+                onLoadedMetadata={() => void attemptRemotePlayback(remoteAudioRef.current)}
+                onCanPlay={() => void attemptRemotePlayback(remoteAudioRef.current)}
+                onPlaying={() => {
+                  setAutoplayBlocked(false);
+                  setElementPaused(false);
+                }}
+                onPause={() => {
+                  if (remoteAudioRef.current?.srcObject && !conversationEnded) {
+                    setElementPaused(true);
+                  }
+                }}
+                className="sr-only w-px h-px opacity-0 pointer-events-none"
+              />
 
               <div className="flex justify-center">
                 <div
-                  className={`p-2 rounded-full border ${
+                  className={`p-1.5 sm:p-2 rounded-full border ${
                     connectionState === 'connected'
                       ? 'border-emerald-400/50'
                       : 'border-white/15'
@@ -403,28 +573,52 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
                   <Avatar
                     name={callInfo.peer.displayName}
                     src={callInfo.peer.avatarUrl}
-                    size="xl"
+                    size={chatOpen && viewportMetrics.isMobile ? 'lg' : 'xl'}
                     online={connectionState === 'connected'}
                   />
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <p className="text-[11px] font-swiss uppercase tracking-[0.12em] text-[#6F95FF]">
                   {callInfo.topic}
                 </p>
-                <h3 className="font-swiss font-semibold text-xl text-[#F5F2EA]">
+                <h3 className="font-swiss font-semibold text-lg sm:text-xl text-[#F5F2EA]">
                   {callInfo.peer.displayName}
                 </h3>
-                <p className="text-xs text-[#C8C4BA]">
+                <p className="text-xs text-[#C8C4BA] hidden sm:block">
                   {callInfo.peer.headline || callInfo.peer.category}
                 </p>
-                <p className="text-xs font-mono text-[#A19D94] pt-2">
+                <p className="text-xs font-mono text-[#A19D94] pt-1">
                   {conversationEnded
                     ? 'Conversation ended'
                     : `${stateLabel(connectionState)} · ${formatDuration(elapsedSec)}`}
                 </p>
               </div>
+
+              {showPlayUnlockBanner && (
+                <button
+                  type="button"
+                  onClick={unlockRemotePlayback}
+                  className="px-4 h-9 bg-[#244FC5] hover:bg-[#1C3FA3] text-white font-swiss text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Volume2 className="w-4 h-4" />
+                  Tap to enable audio
+                </button>
+              )}
+
+              {mediaStallHint && !showPlayUnlockBanner && !conversationEnded && (
+                <p className="text-[11px] text-[#A19D94]">
+                  Waiting for peer audio stream...{' '}
+                  <button
+                    type="button"
+                    onClick={() => void startCall()}
+                    className="text-[#6F95FF] hover:underline cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </p>
+              )}
 
               {connectionState === 'failed' && !conversationEnded && (
                 <button
@@ -485,95 +679,133 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
           )}
         </div>
 
-        {/* Collapsible In-Call Text Drawer */}
+        {/* Desktop Side Drawer / Mobile Compact Collapsible Bottom Sheet */}
         {chatOpen && (
-          <aside className="w-full sm:w-88 h-full bg-[var(--editorial-bg)] text-[var(--editorial-ink)] border-l border-[var(--editorial-border)] flex flex-col shrink-0 absolute sm:relative inset-0 sm:inset-auto z-20">
-            <div className="px-4 py-3 border-b border-[var(--editorial-border)] flex items-center justify-between">
-              <span className="font-swiss text-xs font-semibold text-[var(--editorial-ink)]">
-                In-call messages
-              </span>
+          <aside
+            style={
+              viewportMetrics.isMobile && !chatMinimized
+                ? { height: `${mobileChatHeightPx}px` }
+                : undefined
+            }
+            className="w-full sm:w-88 sm:h-full bg-[var(--editorial-bg)] text-[var(--editorial-ink)] border-t sm:border-t-0 sm:border-l border-[var(--editorial-border)] flex flex-col shrink-0 z-20"
+          >
+            <div className="px-4 py-2.5 sm:py-3 border-b border-[var(--editorial-border)] flex items-center justify-between shrink-0">
               <button
                 type="button"
-                aria-label="Close in-call chat"
-                onClick={() => setChatOpen(false)}
-                className="p-1 text-[var(--editorial-ink-subtle)] hover:text-[var(--editorial-ink)] cursor-pointer"
+                onClick={() => viewportMetrics.isMobile && setChatMinimized((m) => !m)}
+                className="flex items-center gap-2 font-swiss text-xs font-semibold text-[var(--editorial-ink)] cursor-pointer sm:cursor-default"
               >
-                <X className="w-4 h-4" />
+                <span>In-call messages</span>
+                {chatMinimized && unreadChat > 0 && (
+                  <span className="px-1.5 py-0.5 bg-[var(--editorial-cobalt)] text-white text-[10px]">
+                    {unreadChat}
+                  </span>
+                )}
               </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label={chatMinimized ? 'Expand in-call chat' : 'Minimize in-call chat'}
+                  onClick={() => setChatMinimized((m) => !m)}
+                  className="sm:hidden p-1 text-[var(--editorial-ink-subtle)] hover:text-[var(--editorial-ink)] cursor-pointer"
+                >
+                  {chatMinimized ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close in-call chat"
+                  onClick={() => {
+                    setChatOpen(false);
+                    setChatMinimized(false);
+                  }}
+                  className="p-1 text-[var(--editorial-ink-subtle)] hover:text-[var(--editorial-ink)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {messages.length === 0 ? (
-                <p className="text-xs text-[var(--editorial-ink-subtle)] text-center py-8">
-                  Share links or quick notes while talking.
-                </p>
-              ) : (
-                messages.map((m) => {
-                  const self = m.senderId === currentUserId;
-                  return (
-                    <div key={m.id} className={`flex flex-col ${self ? 'items-end' : 'items-start'}`}>
-                      <div
-                        className={`max-w-[85%] px-3 py-2 text-xs leading-relaxed ${
-                          self
-                            ? 'bg-[var(--editorial-cobalt)] text-white'
-                            : 'bg-[var(--editorial-surface)] border border-[var(--editorial-border)] text-[var(--editorial-ink)]'
-                        }`}
-                      >
-                        {m.content}
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[var(--editorial-ink-subtle)]">
-                        <span>{formatMessageTimestamp(m.createdAt)}</span>
-                        {self && m.status === 'failed' && onRetryMessage && (
-                          <button
-                            type="button"
-                            onClick={() => onRetryMessage(m)}
-                            className="text-[var(--danger)] hover:underline cursor-pointer"
+            {!chatMinimized && (
+              <>
+                <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 sm:p-4 space-y-2.5 sm:space-y-3">
+                  {messages.length === 0 ? (
+                    <p className="text-xs text-[var(--editorial-ink-subtle)] text-center py-4 sm:py-8">
+                      Share links or quick notes while talking.
+                    </p>
+                  ) : (
+                    messages.map((m) => {
+                      const self = m.senderId === currentUserId;
+                      return (
+                        <div key={m.id} className={`flex flex-col ${self ? 'items-end' : 'items-start'}`}>
+                          <div
+                            className={`max-w-[85%] px-3 py-1.5 sm:py-2 text-xs leading-relaxed ${
+                              self
+                                ? 'bg-[var(--editorial-cobalt)] text-white'
+                                : 'bg-[var(--editorial-surface)] border border-[var(--editorial-border)] text-[var(--editorial-ink)]'
+                            }`}
                           >
-                            Retry
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-              {isTyping && (
-                <p className="text-[11px] text-[var(--editorial-ink-subtle)] italic">
-                  {callInfo.peer.displayName} is typing...
-                </p>
-              )}
-              <div ref={chatBottomRef} />
-            </div>
+                            {m.content}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[var(--editorial-ink-subtle)]">
+                            <span>{formatMessageTimestamp(m.createdAt)}</span>
+                            {self && m.status === 'failed' && onRetryMessage && (
+                              <button
+                                type="button"
+                                onClick={() => onRetryMessage(m)}
+                                className="text-[var(--danger)] hover:underline cursor-pointer"
+                              >
+                                Retry
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                  {isTyping && (
+                    <p className="text-[11px] text-[var(--editorial-ink-subtle)] italic">
+                      {callInfo.peer.displayName} is typing...
+                    </p>
+                  )}
+                  <div ref={chatBottomRef} />
+                </div>
 
-            <form
-              onSubmit={handleSendChat}
-              className="p-3 border-t border-[var(--editorial-border)] flex items-center gap-2"
-            >
-              <input
-                type="text"
-                value={draft}
-                onChange={(e) => {
-                  setDraft(e.target.value);
-                  onTypingChange?.(e.target.value.trim().length > 0);
-                }}
-                placeholder="Write a note..."
-                className="flex-1 h-9 px-3 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] text-xs text-[var(--editorial-ink)] focus:outline-none focus:border-[var(--editorial-cobalt)]"
-              />
-              <button
-                type="submit"
-                disabled={!draft.trim()}
-                aria-label="Send message"
-                className="w-9 h-9 bg-[var(--editorial-cobalt)] text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-45"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
+                <form
+                  onSubmit={handleSendChat}
+                  className="px-3 py-2 sm:p-3 border-t border-[var(--editorial-border)] flex items-center gap-2 shrink-0 bg-[var(--editorial-bg)]"
+                >
+                  <input
+                    type="text"
+                    value={draft}
+                    onFocus={() => {
+                      setTimeout(() => {
+                        chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+                      }, 120);
+                    }}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      onTypingChange?.(e.target.value.trim().length > 0);
+                    }}
+                    placeholder="Write a note..."
+                    className="flex-1 h-9 px-3 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] text-base sm:text-xs text-[var(--editorial-ink)] focus:outline-none focus:border-[var(--editorial-cobalt)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!draft.trim()}
+                    aria-label="Send message"
+                    className="w-9 h-9 bg-[var(--editorial-cobalt)] text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-45 shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              </>
+            )}
           </aside>
         )}
       </div>
 
       {/* Bottom Studio Controls */}
-      <footer className="h-17 px-4 border-t border-white/12 bg-[#141413] flex items-center justify-center gap-2.5 shrink-0">
+      <footer className="min-h-16 px-3 sm:px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t border-white/12 bg-[#141413] flex items-center justify-center gap-2 sm:gap-2.5 shrink-0">
         <button
           type="button"
           onClick={toggleMute}
@@ -616,7 +848,16 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
 
         <button
           type="button"
-          onClick={() => setChatOpen((prev) => !prev)}
+          onClick={() => {
+            if (!chatOpen) {
+              setChatOpen(true);
+              setChatMinimized(false);
+            } else if (chatMinimized) {
+              setChatMinimized(false);
+            } else {
+              setChatOpen(false);
+            }
+          }}
           className={`relative h-10 px-4 border text-xs font-swiss font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
             chatOpen
               ? 'border-[#244FC5] bg-[#244FC5] text-white'
