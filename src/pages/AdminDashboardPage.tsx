@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   UserX,
 } from 'lucide-react';
+import { StudableLogo } from '../components/brand/StudableLogo';
 import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
 import { StateView } from '../components/ui/StateView';
@@ -80,22 +81,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onExitAd
   const pendingReports = reports.filter((r) => r.status === 'pending');
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <header className="h-14 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 sm:px-6 flex items-center justify-between">
+    <div className="min-h-screen bg-[var(--editorial-bg)] text-[var(--editorial-ink)] font-inter">
+      <header className="h-14 border-b border-[var(--editorial-border)] bg-[var(--editorial-bg)] px-4 sm:px-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
+          <StudableLogo size="sm" />
+          <span className="h-4 w-px bg-[var(--editorial-border)]" />
           <Button
             size="sm"
             variant="ghost"
             leftIcon={<ArrowLeft className="w-4 h-4" />}
             onClick={onExitAdmin}
           >
-            Exit Moderation
+            Exit
           </Button>
-          <span className="h-4 w-px bg-[var(--border-subtle)]" />
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <ShieldCheck className="w-4 h-4 text-[var(--accent)]" />
-            Trust &amp; Safety Console
-          </div>
+          <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-swiss font-semibold text-[var(--editorial-ink-muted)]">
+            <ShieldCheck className="w-3.5 h-3.5 text-[var(--editorial-cobalt)]" />
+            Safety Desk
+          </span>
         </div>
 
         <Button
@@ -110,7 +112,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onExitAd
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Metrics Strip */}
-        <section className="grid grid-cols-2 lg:grid-cols-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)]">
+        <section className="grid grid-cols-2 lg:grid-cols-4 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--editorial-border)]">
           {[
             { label: 'Registered Users', val: metrics?.totalRegisteredUsers ?? '—' },
             { label: 'Active (24h)', val: metrics?.activeUsers24h ?? '—' },
@@ -118,8 +120,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onExitAd
             { label: 'Pending Reports', val: pendingReports.length },
           ].map((stat) => (
             <div key={stat.label} className="p-4 sm:p-5">
-              <p className="text-xs text-[var(--text-muted)]">{stat.label}</p>
-              <p className="text-2xl font-bold text-[var(--text-primary)] mt-1 tabular-nums">
+              <p className="text-[11px] font-swiss uppercase tracking-[0.1em] text-[var(--editorial-ink-subtle)]">{stat.label}</p>
+              <p className="font-swiss text-2xl font-bold text-[var(--editorial-ink)] mt-1 tabular-nums">
                 {stat.val}
               </p>
             </div>
@@ -127,14 +129,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onExitAd
         </section>
 
         {/* Sub-navigation */}
-        <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-0.5">
+        <div className="inline-flex bg-[var(--editorial-surface)] border border-[var(--editorial-border)]">
           <button
             type="button"
             onClick={() => setTab('reports')}
-            className={`px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer ${
+            className={`px-3.5 h-8 text-xs font-swiss font-medium cursor-pointer ${
               tab === 'reports'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
-                : 'text-[var(--text-secondary)]'
+                ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)]'
+                : 'text-[var(--editorial-ink-muted)]'
             }`}
           >
             Reports ({reports.length})
@@ -142,10 +144,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onExitAd
           <button
             type="button"
             onClick={() => setTab('users')}
-            className={`px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer ${
+            className={`px-3.5 h-8 text-xs font-swiss font-medium cursor-pointer ${
               tab === 'users'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
-                : 'text-[var(--text-secondary)]'
+                ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)]'
+                : 'text-[var(--editorial-ink-muted)]'
             }`}
           >
             Users ({users.length})

@@ -1,0 +1,85 @@
+import React from 'react';
+
+interface StudableLogoProps {
+  variant?: 'horizontal' | 'symbol';
+  size?: 'sm' | 'md' | 'lg';
+  tone?: 'auto' | 'light' | 'dark' | 'mono';
+  className?: string;
+}
+
+const SYMBOL_SIZES = {
+  sm: 20,
+  md: 24,
+  lg: 32,
+};
+
+const WORDMARK_CLASSES = {
+  sm: 'text-[15px]',
+  md: 'text-[17px]',
+  lg: 'text-[21px]',
+};
+
+/**
+ * Studable brand mark ("Counterpoint"):
+ * Two geometric figures leaning toward a shared negative-space channel.
+ */
+export const StudableLogo: React.FC<StudableLogoProps> = ({
+  variant = 'horizontal',
+  size = 'md',
+  tone = 'auto',
+  className = '',
+}) => {
+  const px = SYMBOL_SIZES[size];
+
+  const primaryFill =
+    tone === 'mono'
+      ? 'currentColor'
+      : tone === 'light'
+      ? '#171717'
+      : tone === 'dark'
+      ? '#F5F2EA'
+      : 'var(--editorial-ink, var(--text-primary))';
+
+  const accentFill =
+    tone === 'mono'
+      ? 'currentColor'
+      : tone === 'light'
+      ? '#244FC5'
+      : tone === 'dark'
+      ? '#6F95FF'
+      : 'var(--editorial-cobalt, var(--accent))';
+
+  return (
+    <span className={`inline-flex items-center gap-2.5 select-none ${className}`}>
+      <svg
+        width={px}
+        height={px}
+        viewBox="0 0 64 64"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden={variant === 'horizontal' ? true : undefined}
+        aria-label={variant === 'symbol' ? 'Studable' : undefined}
+        className="shrink-0"
+      >
+        <path
+          d="M10 10H36C45.941 10 54 18.059 54 27H39C39 23.686 35.866 21 32 21H22V31H10V10Z"
+          fill={primaryFill}
+        />
+        <path
+          d="M54 54H28C18.059 54 10 45.941 10 37H25C25 40.314 28.134 43 32 43H42V33H54V54Z"
+          fill={accentFill}
+        />
+      </svg>
+
+      {variant === 'horizontal' && (
+        <span
+          className={`font-swiss font-bold tracking-[-0.04em] leading-none ${WORDMARK_CLASSES[size]}`}
+          style={{ color: primaryFill }}
+        >
+          studable
+          <span style={{ color: accentFill }}>.</span>
+        </span>
+      )}
+    </span>
+  );
+};

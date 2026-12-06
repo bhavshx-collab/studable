@@ -1,21 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   Clock,
   Lock,
   MessageSquare,
   Mic,
   Radio,
-  ShieldCheck,
+  RefreshCw,
+  Shield,
   Shuffle,
   SlidersHorizontal,
   Video,
   X,
 } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import { MediaPreview } from '../components/media/MediaPreview';
 import { Avatar } from '../components/ui/Avatar';
-import { Button } from '../components/ui/Button';
-import { StateView } from '../components/ui/StateView';
 import { INTEREST_OPTIONS, POPULAR_TOPICS } from '../constants/appContent';
 import {
   acceptMatchProposal,
@@ -98,6 +99,8 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   autoSearchRequest,
   onEnterChat,
 }) => {
+  const shouldReduceMotion = useReducedMotion();
+
   const [conversationMode, setConversationMode] = useState<ConversationMode>('text_chat');
   const [matchingMode, setMatchingMode] = useState<MatchingMode>(
     defaultTopic ? 'interest' : 'random'
@@ -116,6 +119,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
   const [queueSeconds, setQueueSeconds] = useState(0);
   const [proposalRemainingSec, setProposalRemainingSec] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelledBanner, setCancelledBanner] = useState(false);
 
   const prefsRef = useRef<LobbyMatchPrefs>({
     matchingMode,
@@ -138,7 +142,6 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
 
   const enteredConvRef = useRef<string | null>(null);
   const handledAutoSearchNonceRef = useRef<number | null>(null);
-
   const avEnabled = Boolean(webrtcConfig?.video_calling_enabled);
 
   useEffect(() => {
@@ -170,6 +173,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
 
       setLifecycle('idle');
       setProposal(null);
+      setCancelledBanner(false);
       onEnterChat(peer, resolvedTopic, convId, activeMode, prefsRef.current);
     },
     [onEnterChat, proposal]
@@ -179,8 +183,16 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     const status = await getMatchStatus();
     if (!status || !status.status) return;
 
-    if (status.status === 'IDLE' || status.status === 'CANCELLED' || status.status === 'REJECTED') {
-      setLifecycle((prev) => (prev === 'queuing' || prev === 'match_found' || prev === 'awaiting_peer_acceptance' ? 'idle' : prev));
+    if (
+      status.status === 'IDLE' ||
+      status.status === 'CANCELLED' ||
+      status.status === 'REJECTED'
+    ) {
+      setLifecycle((prev) =>
+        prev === 'queuing' || prev === 'match_found' || prev === 'awaiting_peer_acceptance'
+          ? 'idle'
+          : prev
+      );
       setProposal(null);
       return;
     }
@@ -234,12 +246,14 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
           peer: mapBackendUser(event.peer),
           topic: event.topic || 'Open Conversation',
           mode: (event.mode || 'random') as MatchingMode,
-          conversationMode: (event.conversation_mode || prefsRef.current.conversationMode) as ConversationMode,
+          conversationMode: (event.conversation_mode ||
+            prefsRef.current.conversationMode) as ConversationMode,
           expiresAtIso: event.expires_at || new Date(Date.now() + 25000).toISOString(),
           selfAccepted: false,
           peerAccepted: false,
           score: event.score,
         };
+        setCancelledBanner(false);
         setProposal(mapped);
         setLifecycle('match_found');
       } else if (event.type === 'peer_accepted') {
@@ -261,9 +275,13 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     };
   }, [handleSessionEntered, syncFromServer]);
 
-  // Queue fallback polling while active
+  // Fallback polling while active
   useEffect(() => {
-    if (lifecycle !== 'queuing' && lifecycle !== 'match_found' && lifecycle !== 'awaiting_peer_acceptance') {
+    if (
+      lifecycle !== 'queuing' &&
+      lifecycle !== 'match_found' &&
+      lifecycle !== 'awaiting_peer_acceptance'
+    ) {
       return;
     }
     const interval = setInterval(() => {
@@ -272,7 +290,6 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     return () => clearInterval(interval);
   }, [lifecycle, syncFromServer]);
 
-  // Queue timer
   useEffect(() => {
     if (lifecycle !== 'queuing') {
       setQueueSeconds(0);
@@ -282,14 +299,16 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     return () => clearInterval(timer);
   }, [lifecycle]);
 
-  // Proposal countdown
   useEffect(() => {
     if (!proposal) {
       setProposalRemainingSec(0);
       return;
     }
     const tick = () => {
-      const diff = Math.max(0, Math.ceil((new Date(proposal.expiresAtIso).getTime() - Date.now()) / 1000));
+      const diff = Math.max(
+        0,
+        Math.ceil((new Date(proposal.expiresAtIso).getTime() - Date.now()) / 1000)
+      );
       setProposalRemainingSec(diff);
     };
     tick();
@@ -305,12 +324,13 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         return;
       }
       if (prefs.conversationMode !== 'text_chat' && !avEnabled) {
-        setErrorMsg('Audio and video calling are not enabled on this deployment.');
+        setErrorMsg('Audio and video calling are currently disabled by server configuration.');
         setLifecycle('error');
         return;
       }
 
       setSubmitting(true);
+      setCancelledBanner(false);
       setErrorMsg(null);
       enteredConvRef.current = null;
       try {
@@ -334,7 +354,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     [avEnabled, isMinor, syncFromServer]
   );
 
-  // Trigger autoSearchRequest (from Next Person)
+  // Auto-search trigger from "Next Person"
   useEffect(() => {
     if (!autoSearchRequest) return;
     if (handledAutoSearchNonceRef.current === autoSearchRequest.nonce) return;
@@ -359,6 +379,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     await cancelMatchingQueue();
     setProposal(null);
     setLifecycle('idle');
+    setCancelledBanner(true);
   };
 
   const handleAcceptProposal = async () => {
@@ -373,7 +394,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
         setLifecycle('awaiting_peer_acceptance');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to accept match.');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to confirm match.');
       setLifecycle('error');
     } finally {
       setSubmitting(false);
@@ -385,6 +406,7 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     await rejectMatchProposal(proposal.matchId);
     setProposal(null);
     setLifecycle('idle');
+    setCancelledBanner(true);
   };
 
   const toggleInterest = (tag: InterestTag) => {
@@ -404,186 +426,306 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
     !isMinor &&
     (conversationMode === 'text_chat' || (avEnabled && mediaReady));
 
+  const formatLabel =
+    conversationMode === 'video_call'
+      ? 'Video Call'
+      : conversationMode === 'audio_call'
+      ? 'Audio Call'
+      : 'Text Chat';
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
-        <div>
-          <p className="text-xs font-medium text-[var(--text-muted)]">Real-Time Studio</p>
-          <h1 className="text-2xl font-bold text-[var(--text-primary)] mt-1">
-            Connect Live
+    <div className="space-y-8 font-inter">
+      {/* Editorial Header */}
+      <header className="border-b border-[var(--editorial-border)] pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1.5 max-w-2xl">
+          <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-subtle)]">
+            Connect Live · 1-on-1 Sessions
+          </p>
+          <h1 className="font-swiss font-semibold text-3xl sm:text-4xl tracking-[-0.03em] text-[var(--editorial-ink)] leading-[1.06]">
+            Every connection starts with{' '}
+            <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
+              a conversation.
+            </span>
           </h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Choose text, voice, or video and get paired 1-on-1 with someone online right now.
+          <p className="text-sm text-[var(--editorial-ink-muted)]">
+            Talk spontaneously with someone new or match around a shared topic, discipline, or
+            question—by text, voice, or video.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto text-xs">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <strong className="text-[var(--text-primary)] tabular-nums">{liveOnlineCount ?? '—'}</strong> online
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto text-xs font-swiss">
+          <span className="inline-flex items-center gap-2 px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-[var(--editorial-ink-muted)]">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                liveOnlineCount !== null ? 'bg-emerald-500' : 'bg-[var(--editorial-ink-subtle)]'
+              }`}
+            />
+            {liveOnlineCount !== null ? (
+              <span>
+                <strong className="text-[var(--editorial-ink)] tabular-nums">
+                  {liveOnlineCount}
+                </strong>{' '}
+                online
+              </span>
+            ) : (
+              <span>Syncing</span>
+            )}
           </span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+
+          <span className="inline-flex items-center gap-2 px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-bg)] text-[var(--editorial-ink-subtle)]">
             <span
               className={`w-1.5 h-1.5 rounded-full ${
                 wsConnected ? 'bg-emerald-500' : 'bg-amber-500'
               }`}
             />
-            {wsConnected ? 'Queue ready' : 'Syncing'}
+            {wsConnected ? 'Queue ready' : 'Reconnecting'}
           </span>
         </div>
-      </div>
+      </header>
 
-      {/* Proposal Screen */}
-      {(lifecycle === 'match_found' || lifecycle === 'awaiting_peer_acceptance') && proposal ? (
-        <div className="max-w-lg mx-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)] p-6 space-y-5">
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-4">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--accent)]">
-              <Radio className="w-4 h-4" />
-              {lifecycle === 'awaiting_peer_acceptance'
-                ? 'Waiting for peer confirmation'
-                : 'Match proposal ready'}
-            </div>
-            <span className="inline-flex items-center gap-1 font-mono text-xs text-[var(--text-muted)] tabular-nums">
-              <Clock className="w-3.5 h-3.5" />
-              {proposalRemainingSec}s
-            </span>
-          </div>
-
-          <div className="flex items-start gap-3.5">
-            <Avatar name={proposal.peer.displayName} src={proposal.peer.avatarUrl} size="lg" online />
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                  {proposal.peer.displayName}
-                </h2>
-                <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-                  {proposal.peer.category}
-                </span>
-              </div>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {proposal.peer.headline || proposal.peer.category}
-              </p>
-              {proposal.peer.bio && (
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed pt-1">
-                  {proposal.peer.bio}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-[var(--text-secondary)]">
-              Topic:{' '}
-              <strong className="text-[var(--text-primary)]">{proposal.topic}</strong>
-            </span>
-            <span className="font-medium text-[var(--accent)] uppercase tracking-wide text-[11px]">
-              {proposal.conversationMode === 'video_call'
-                ? 'Video Call'
-                : proposal.conversationMode === 'audio_call'
-                ? 'Audio Call'
-                : 'Text Chat'}
-            </span>
-          </div>
-
-          <p className="text-xs text-[var(--text-muted)] flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-[var(--success)] shrink-0" />
-            Both participants must confirm before text or media channels open.
-          </p>
-
-          <div className="flex items-center gap-2.5 pt-1">
-            {lifecycle === 'awaiting_peer_acceptance' ? (
-              <Button className="flex-1" disabled loading>
-                Waiting for {proposal.peer.displayName}...
-              </Button>
-            ) : (
-              <Button
-                className="flex-1"
-                loading={submitting}
-                leftIcon={<Check className="w-4 h-4" />}
-                onClick={handleAcceptProposal}
-              >
-                Accept Match
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              onClick={handleRejectProposal}
-              leftIcon={<X className="w-4 h-4" />}
-            >
-              Pass
-            </Button>
-          </div>
+      {cancelledBanner && lifecycle === 'idle' && (
+        <div className="border border-[var(--editorial-border)] bg-[var(--editorial-surface)] px-4 py-3 flex items-center justify-between gap-3 text-xs text-[var(--editorial-ink-muted)]">
+          <span>Search cancelled. You are no longer in the matching queue.</span>
+          <button
+            type="button"
+            onClick={() => setCancelledBanner(false)}
+            className="text-[var(--editorial-ink)] hover:underline font-swiss cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
-      ) : lifecycle === 'queuing' ? (
-        <div className="max-w-lg mx-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 text-center space-y-5">
-          <div className="w-11 h-11 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center mx-auto">
-            <span className="w-3 h-3 rounded-full bg-[var(--accent)] animate-ping" />
+      )}
+
+      {/* Active Proposal State (Matched / Awaiting Peer Acceptance) */}
+      {(lifecycle === 'match_found' || lifecycle === 'awaiting_peer_acceptance') && proposal ? (
+        <section className="max-w-xl mx-auto border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)]">
+          {/* Countdown progress strip */}
+          <div className="h-1 w-full bg-[var(--editorial-surface)] overflow-hidden">
+            <div
+              className="h-full bg-[var(--editorial-cobalt)] transition-all duration-500"
+              style={{ width: `${Math.min(100, (proposalRemainingSec / 25) * 100)}%` }}
+            />
           </div>
 
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold text-[var(--text-primary)]">
-              Finding a {matchingMode === 'random' ? 'live peer' : 'topic match'}...
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Mode:{' '}
-              <strong className="text-[var(--text-primary)]">
-                {conversationMode === 'video_call'
+          <div className="p-6 sm:p-8 space-y-6">
+            <div className="flex items-center justify-between border-b border-[var(--editorial-border)] pb-4">
+              <div className="flex items-center gap-2 text-xs font-swiss font-semibold uppercase tracking-[0.1em] text-[var(--editorial-cobalt)]">
+                <Radio className="w-3.5 h-3.5" />
+                {lifecycle === 'awaiting_peer_acceptance'
+                  ? 'Waiting for peer confirmation'
+                  : 'Someone is ready to talk'}
+              </div>
+              <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[var(--editorial-ink-muted)] tabular-nums">
+                <Clock className="w-3.5 h-3.5" />
+                {proposalRemainingSec}s
+              </span>
+            </div>
+
+            <div className="flex items-start gap-4">
+              <Avatar
+                name={proposal.peer.displayName}
+                src={proposal.peer.avatarUrl}
+                size="xl"
+                online
+              />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="font-swiss font-semibold text-xl text-[var(--editorial-ink)]">
+                    {proposal.peer.displayName}
+                  </h2>
+                  <span className="px-2 py-0.5 text-[11px] font-swiss border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-[var(--editorial-ink-muted)]">
+                    {proposal.peer.category}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-[var(--editorial-ink-muted)]">
+                  {proposal.peer.headline || proposal.peer.category}
+                </p>
+                {proposal.peer.bio && (
+                  <p className="text-xs text-[var(--editorial-ink-subtle)] leading-relaxed pt-1">
+                    {proposal.peer.bio}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="border-y border-[var(--editorial-border)] py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="text-[var(--editorial-ink-muted)]">
+                Shared focus:{' '}
+                <strong className="font-swiss text-[var(--editorial-ink)]">{proposal.topic}</strong>
+              </span>
+              <span className="font-swiss font-semibold uppercase tracking-[0.08em] text-[var(--editorial-cobalt)] text-[11px]">
+                {proposal.conversationMode === 'video_call'
                   ? 'Video Call'
-                  : conversationMode === 'audio_call'
+                  : proposal.conversationMode === 'audio_call'
                   ? 'Audio Call'
                   : 'Text Chat'}
-              </strong>{' '}
-              · Audience: <strong className="text-[var(--text-primary)]">{audience}</strong> ·{' '}
-              <span className="font-mono tabular-nums">{formatTimer(queueSeconds)}</span>
+              </span>
+            </div>
+
+            <p className="text-xs text-[var(--editorial-ink-subtle)] flex items-center gap-2">
+              <Shield className="w-3.5 h-3.5 text-[var(--editorial-cobalt)] shrink-0" />
+              Both people confirm before conversation or media begins.
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              {lifecycle === 'awaiting_peer_acceptance' ? (
+                <button
+                  type="button"
+                  disabled
+                  className="flex-1 h-11 bg-[var(--editorial-surface)] border border-[var(--editorial-border-strong)] text-[var(--editorial-ink-muted)] font-swiss text-xs font-medium inline-flex items-center justify-center gap-2"
+                >
+                  Waiting for {proposal.peer.displayName}...
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleAcceptProposal}
+                  className="flex-1 h-11 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="w-4 h-4" />
+                  {submitting ? 'Confirming...' : 'Accept & Enter Conversation'}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleRejectProposal}
+                className="px-5 h-11 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-ink)] text-[var(--editorial-ink)] font-swiss text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Pass
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : lifecycle === 'queuing' ? (
+        /* Searching State */
+        <section className="max-w-xl mx-auto border border-[var(--editorial-border)] bg-[var(--editorial-surface)] p-8 sm:p-10 text-center space-y-6">
+          <div className="relative w-14 h-14 mx-auto flex items-center justify-center">
+            {!shouldReduceMotion && (
+              <motion.span
+                animate={{ scale: [1, 1.5, 1], opacity: [0.45, 0, 0.45] }}
+                transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute inset-0 rounded-full border border-[var(--editorial-cobalt)]"
+              />
+            )}
+            <span className="w-3.5 h-3.5 rounded-full bg-[var(--editorial-cobalt)]" />
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-cobalt)]">
+              Searching live queue
+            </p>
+            <h2 className="font-swiss font-semibold text-2xl text-[var(--editorial-ink)]">
+              Looking for a{' '}
+              <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
+                {matchingMode === 'random' ? 'spontaneous match' : 'shared-interest match'}
+              </span>
+            </h2>
+            <p className="text-xs text-[var(--editorial-ink-muted)] pt-1">
+              {formatLabel} · {audience} · {language} ·{' '}
+              <span className="font-mono text-[var(--editorial-ink)] tabular-nums">
+                {formatTimer(queueSeconds)}
+              </span>
             </p>
             {matchingMode === 'interest' && topic.trim() && (
-              <p className="text-xs text-[var(--text-muted)] pt-1">
+              <p className="text-xs text-[var(--editorial-ink-subtle)] pt-1">
                 Topic: &ldquo;{topic.trim()}&rdquo;
               </p>
             )}
           </div>
 
           <div className="pt-2">
-            <Button variant="outline" onClick={handleCancelQueue}>
+            <button
+              type="button"
+              onClick={handleCancelQueue}
+              className="px-5 h-10 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] hover:border-[var(--editorial-ink)] font-swiss text-xs font-medium text-[var(--editorial-ink)] cursor-pointer"
+            >
               Cancel Search
-            </Button>
+            </button>
           </div>
-        </div>
+        </section>
       ) : lifecycle === 'no_match' || lifecycle === 'timeout' || lifecycle === 'error' ? (
-        <StateView
-          kind={lifecycle === 'error' ? 'error' : 'empty'}
-          title={
-            lifecycle === 'timeout'
-              ? 'Match proposal timed out'
-              : lifecycle === 'no_match'
-              ? 'Match ended before starting'
-              : 'Could not start matching'
-          }
-          description={
-            errorMsg ||
-            'The other participant either passed or timed out. Return to the studio to match with someone else.'
-          }
-          actionLabel="Back to Studio"
-          onAction={() => {
-            setErrorMsg(null);
-            setLifecycle('idle');
-          }}
-        />
+        /* Cancelled / Expired / Disconnected / Error State */
+        <section className="max-w-xl mx-auto border border-[var(--editorial-border)] bg-[var(--editorial-surface)] p-7 sm:p-9 space-y-5">
+          <div className="space-y-2">
+            <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-cobalt)]">
+              {lifecycle === 'timeout'
+                ? 'Proposal timed out'
+                : lifecycle === 'no_match'
+                ? 'Match did not start'
+                : 'Connection issue'}
+            </p>
+            <h2 className="font-swiss font-semibold text-xl text-[var(--editorial-ink)]">
+              {lifecycle === 'timeout'
+                ? 'The confirmation window closed before both sides joined.'
+                : lifecycle === 'no_match'
+                ? 'The other person passed or left the queue.'
+                : 'Could not start matching right now.'}
+            </h2>
+            <p className="text-sm text-[var(--editorial-ink-muted)] leading-relaxed">
+              {errorMsg ||
+                'You can rejoin the queue immediately with the same settings or adjust your filters.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() =>
+                void startSearchWithPrefs({
+                  matchingMode,
+                  conversationMode,
+                  audience,
+                  language,
+                  interests: selectedInterests,
+                  topic,
+                  relayOnly,
+                })
+              }
+              className="px-5 h-10 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Try Matching Again
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null);
+                setLifecycle('idle');
+              }}
+              className="px-4 h-10 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] font-swiss text-xs font-medium text-[var(--editorial-ink)] cursor-pointer"
+            >
+              Adjust Preferences
+            </button>
+          </div>
+        </section>
       ) : (
-        /* Studio Idle Configuration */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Mode & Preferences */}
-          <div className="lg:col-span-7 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-6">
-            {/* Step 1: Conversation Medium */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Conversation Format
-              </label>
+        /* Idle Studio Setup */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Left Studio Configuration */}
+          <div className="lg:col-span-7 border border-[var(--editorial-border)] bg-[var(--editorial-bg)] divide-y divide-[var(--editorial-border)]">
+            {/* 1. Conversation Mode */}
+            <div className="p-5 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-subtle)]">
+                  01 / Format
+                </label>
+                <span className="text-xs text-[var(--editorial-ink-muted)]">
+                  How would you like to talk?
+                </span>
+              </div>
+
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
-                    { id: 'text_chat', label: 'Text Chat', icon: MessageSquare, requiresFlag: false },
+                    {
+                      id: 'text_chat',
+                      label: 'Text Chat',
+                      icon: MessageSquare,
+                      requiresFlag: false,
+                    },
                     { id: 'audio_call', label: 'Audio Call', icon: Mic, requiresFlag: true },
                     { id: 'video_call', label: 'Video Call', icon: Video, requiresFlag: true },
                   ] as const
@@ -597,10 +739,10 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
                       type="button"
                       disabled={disabled}
                       onClick={() => setConversationMode(item.id)}
-                      className={`h-11 px-3 rounded-lg border text-xs sm:text-sm font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      className={`h-11 px-3 border text-xs sm:text-[13px] font-swiss font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
                         active
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
-                          : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)] border-[var(--editorial-ink)]'
+                          : 'bg-[var(--editorial-surface)]/50 border-[var(--editorial-border)] text-[var(--editorial-ink)] hover:border-[var(--editorial-border-strong)]'
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
@@ -611,176 +753,203 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
               </div>
 
               {!webrtcConfigLoading && !avEnabled && (
-                <p className="text-xs text-[var(--text-muted)] flex items-center gap-1.5 pt-1">
+                <p className="text-xs text-[var(--editorial-ink-subtle)] flex items-center gap-1.5 pt-1">
                   <Lock className="w-3.5 h-3.5" />
-                  Audio and video calling are gated by server feature configuration. Text Chat is active.
+                  Audio and video calling are disabled in the current environment. Text Chat is open.
                 </p>
               )}
             </div>
 
-            {/* Step 2: Matching Approach */}
-            <div className="space-y-2.5">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Matching Style
-              </label>
-              <div className="grid grid-cols-2 p-1 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+            {/* 2. Prominent Random vs Shared Interest Actions */}
+            <div className="p-5 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-subtle)]">
+                  02 / Matching Style
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => setMatchingMode('random')}
-                  className={`h-9 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`p-4 border text-left cursor-pointer transition-colors ${
                     matchingMode === 'random'
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      ? 'border-[var(--editorial-cobalt)] bg-[var(--editorial-surface)]'
+                      : 'border-[var(--editorial-border)] hover:border-[var(--editorial-border-strong)]'
                   }`}
                 >
-                  <Shuffle className="w-3.5 h-3.5" />
-                  Random Peer
+                  <div className="flex items-center justify-between">
+                    <span className="font-swiss font-semibold text-sm text-[var(--editorial-ink)] inline-flex items-center gap-2">
+                      <Shuffle className="w-3.5 h-3.5 text-[var(--editorial-cobalt)]" />
+                      Random Match
+                    </span>
+                    {matchingMode === 'random' && (
+                      <Check className="w-3.5 h-3.5 text-[var(--editorial-cobalt)]" />
+                    )}
+                  </div>
+                  <p className="text-xs text-[var(--editorial-ink-muted)] mt-1 leading-relaxed">
+                    Meet someone unexpected across any background right away.
+                  </p>
                 </button>
+
                 <button
                   type="button"
                   onClick={() => setMatchingMode('interest')}
-                  className={`h-9 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`p-4 border text-left cursor-pointer transition-colors ${
                     matchingMode === 'interest'
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      ? 'border-[var(--editorial-cobalt)] bg-[var(--editorial-surface)]'
+                      : 'border-[var(--editorial-border)] hover:border-[var(--editorial-border-strong)]'
                   }`}
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  Topic &amp; Interests
+                  <div className="flex items-center justify-between">
+                    <span className="font-swiss font-semibold text-sm text-[var(--editorial-ink)] inline-flex items-center gap-2">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--editorial-cobalt)]" />
+                      Interest Match
+                    </span>
+                    {matchingMode === 'interest' && (
+                      <Check className="w-3.5 h-3.5 text-[var(--editorial-cobalt)]" />
+                    )}
+                  </div>
+                  <p className="text-xs text-[var(--editorial-ink-muted)] mt-1 leading-relaxed">
+                    Pair around shared disciplines, interests, or a specific topic.
+                  </p>
                 </button>
               </div>
             </div>
 
-            {/* Audience & Language */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                  Who to match with
-                </label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['Anyone', 'Students', 'Professionals'] as AudiencePreference[]).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => setAudience(opt)}
-                      className={`h-9 rounded-lg border text-xs font-medium cursor-pointer ${
-                        audience === opt
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
-                          : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {opt}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="connect-language"
-                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
-                >
-                  Language
-                </label>
-                <select
-                  id="connect-language"
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                >
-                  {LANGUAGES.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Interest & Topic Controls */}
-            {matchingMode === 'interest' && (
-              <div className="space-y-4 pt-2 border-t border-[var(--border-subtle)]">
+            {/* 3. Audience & Language Preferences */}
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label
-                    htmlFor="connect-topic"
-                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
-                  >
-                    Conversation topic (optional)
+                  <label className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-2">
+                    Who to talk with
                   </label>
-                  <input
-                    id="connect-topic"
-                    type="text"
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value)}
-                    placeholder="e.g. Portfolio critique, Distributed systems, Startup ideas..."
-                    className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-                  />
-                  <div className="flex flex-wrap gap-1.5 mt-2">
-                    {POPULAR_TOPICS.slice(0, 3).map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setTopic(preset)}
-                        className="px-2 py-0.5 rounded text-[11px] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        {preset}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                    Shared interests ({selectedInterests.length} selected)
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {INTEREST_OPTIONS.map((tag) => {
-                      const active = selectedInterests.includes(tag);
-                      return (
+                  <div className="grid grid-cols-3 border border-[var(--editorial-border)]">
+                    {(['Anyone', 'Students', 'Professionals'] as AudiencePreference[]).map(
+                      (opt) => (
                         <button
-                          key={tag}
+                          key={opt}
                           type="button"
-                          onClick={() => toggleInterest(tag)}
-                          className={`px-2.5 py-1 rounded-md text-xs font-medium border cursor-pointer ${
-                            active
-                              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
-                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                          onClick={() => setAudience(opt)}
+                          className={`h-9 text-xs font-swiss font-medium cursor-pointer transition-colors ${
+                            audience === opt
+                              ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)]'
+                              : 'text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)]'
                           }`}
                         >
-                          {tag}
+                          {opt}
                         </button>
-                      );
-                    })}
+                      )
+                    )}
                   </div>
                 </div>
+
+                <div>
+                  <label
+                    htmlFor="connect-language"
+                    className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-2"
+                  >
+                    Conversation language
+                  </label>
+                  <select
+                    id="connect-language"
+                    value={language}
+                    onChange={(e) => setLanguage(e.target.value)}
+                    className="w-full h-9 px-3 border border-[var(--editorial-border)] bg-[var(--editorial-bg)] text-xs font-swiss font-medium text-[var(--editorial-ink)] focus:outline-none focus:border-[var(--editorial-cobalt)]"
+                  >
+                    {LANGUAGES.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            )}
 
-            {conversationMode !== 'text_chat' && webrtcConfig?.has_turn && (
-              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={relayOnly}
-                  onChange={(e) => setRelayOnly(e.target.checked)}
-                  className="accent-[var(--accent)]"
-                />
-                Relay-only TURN transport (masks direct IP address during call)
-              </label>
-            )}
+              {matchingMode === 'interest' && (
+                <div className="space-y-4 pt-4 border-t border-[var(--editorial-border)]">
+                  <div>
+                    <label
+                      htmlFor="connect-topic"
+                      className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
+                    >
+                      Topic or question (optional)
+                    </label>
+                    <input
+                      id="connect-topic"
+                      type="text"
+                      value={topic}
+                      onChange={(e) => setTopic(e.target.value)}
+                      placeholder="e.g. Early career advice, Portfolio review, AI projects..."
+                      className="w-full h-10 px-3 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] text-sm text-[var(--editorial-ink)] placeholder:text-[var(--editorial-ink-subtle)] focus:outline-none focus:border-[var(--editorial-cobalt)]"
+                    />
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {POPULAR_TOPICS.slice(0, 3).map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setTopic(preset)}
+                          className="px-2.5 py-1 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-[11px] text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)] hover:border-[var(--editorial-border-strong)] cursor-pointer"
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-            <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <p className="text-xs text-[var(--text-muted)]">
+                  <div>
+                    <label className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-2">
+                      Interests ({selectedInterests.length} selected)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {INTEREST_OPTIONS.map((tag) => {
+                        const active = selectedInterests.includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => toggleInterest(tag)}
+                            className={`px-2.5 py-1 text-xs font-swiss border cursor-pointer transition-colors ${
+                              active
+                                ? 'border-[var(--editorial-cobalt)] bg-[var(--editorial-cobalt)] text-white'
+                                : 'border-[var(--editorial-border)] text-[var(--editorial-ink-muted)] hover:border-[var(--editorial-border-strong)]'
+                            }`}
+                          >
+                            {tag}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {conversationMode !== 'text_chat' && webrtcConfig?.has_turn && (
+                <label className="flex items-center gap-2 text-xs text-[var(--editorial-ink-muted)] cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={relayOnly}
+                    onChange={(e) => setRelayOnly(e.target.checked)}
+                    className="accent-[var(--editorial-cobalt)]"
+                  />
+                  Relay call through TURN server (keeps direct IP hidden)
+                </label>
+              )}
+            </div>
+
+            {/* 4. Launch Action Bar */}
+            <div className="p-5 sm:p-6 bg-[var(--editorial-surface)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <p className="text-xs text-[var(--editorial-ink-muted)]">
                 {conversationMode !== 'text_chat' && !mediaReady
-                  ? 'Grant mic/camera access in the preview to enable Start Matching.'
-                  : '18+ community · Skip or end anytime.'}
+                  ? 'Allow microphone or camera access in the preview to begin.'
+                  : 'Both sides confirm before opening · Leave anytime.'}
               </p>
-              <Button
-                size="lg"
+
+              <button
+                type="button"
                 disabled={!canStartMatching}
-                loading={submitting}
-                leftIcon={<Radio className="w-4 h-4" />}
                 onClick={() =>
-                  startSearchWithPrefs({
+                  void startSearchWithPrefs({
                     matchingMode,
                     conversationMode,
                     audience,
@@ -790,44 +959,55 @@ export const ConnectLobbyPage: React.FC<ConnectLobbyPageProps> = ({
                     relayOnly,
                   })
                 }
+                className="group px-6 h-11 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-sm font-medium inline-flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
               >
-                Start Matching
-              </Button>
+                {submitting
+                  ? 'Entering queue...'
+                  : matchingMode === 'random'
+                  ? 'Start Random Match'
+                  : 'Find Interest Match'}
+                <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+              </button>
             </div>
           </div>
 
-          {/* Right: Pre-call Preview or Studio Summary */}
-          <div className="lg:col-span-5 space-y-4">
-            {conversationMode !== 'text_chat' ? (
+          {/* Right Column: Hardware Check + Friendly Guidance */}
+          <div className="lg:col-span-5 space-y-5">
+            {conversationMode !== 'text_chat' && (
               <MediaPreview
                 mode={conversationMode}
                 onReadyChange={setMediaReady}
                 onSwitchToAudio={() => setConversationMode('audio_call')}
                 onSwitchToText={() => setConversationMode('text_chat')}
               />
-            ) : (
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-                  <MessageSquare className="w-4 h-4 text-[var(--accent)]" />
-                  How Connect Live works
-                </div>
-                <ol className="space-y-3 text-xs text-[var(--text-secondary)] leading-relaxed">
-                  <li>
-                    <strong className="text-[var(--text-primary)]">1. Instant queue:</strong> Pick{' '}
-                    <span className="font-medium">Random Peer</span> for spontaneous conversation or{' '}
-                    <span className="font-medium">Topic &amp; Interests</span> to match around shared themes.
-                  </li>
-                  <li>
-                    <strong className="text-[var(--text-primary)]">2. Mutual proposal:</strong> You
-                    both see each other&apos;s headline and topic first before confirming.
-                  </li>
-                  <li>
-                    <strong className="text-[var(--text-primary)]">3. Optional connection:</strong> If
-                    the conversation goes well, send a Connection Request to keep chatting later.
-                  </li>
-                </ol>
-              </div>
             )}
+
+            <aside className="border border-[var(--editorial-border)] bg-[var(--editorial-surface)] p-5 sm:p-6 space-y-4">
+              <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-subtle)]">
+                Conversation Notes
+              </div>
+              <ol className="space-y-3 text-xs sm:text-[13px] text-[var(--editorial-ink-muted)] leading-relaxed">
+                <li>
+                  <strong className="font-swiss text-[var(--editorial-ink)]">
+                    01. Preview before joining:
+                  </strong>{' '}
+                  You always see the topic and who you are paired with before accepting.
+                </li>
+                <li>
+                  <strong className="font-swiss text-[var(--editorial-ink)]">
+                    02. Keep it natural:
+                  </strong>{' '}
+                  Ask what they are currently working on or curious about—no scripted pitch needed.
+                </li>
+                <li>
+                  <strong className="font-swiss text-[var(--editorial-ink)]">
+                    03. Safety is one click away:
+                  </strong>{' '}
+                  You can end, skip to someone else, report, or block straight from the chat or call
+                  header.
+                </li>
+              </ol>
+            </aside>
           </div>
         </div>
       )}

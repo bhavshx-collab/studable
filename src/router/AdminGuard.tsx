@@ -25,23 +25,23 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({
 
   if (!isAdmin) {
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col justify-center items-center px-4 py-12 text-[var(--text-primary)]">
+      <div className="min-h-screen bg-[var(--editorial-bg)] flex flex-col justify-center items-center px-4 py-12 text-[var(--editorial-ink)] font-inter">
         <Card className="max-w-md w-full p-7 border-[var(--danger-border)] text-center space-y-5">
-          <div className="mx-auto h-12 w-12 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] flex items-center justify-center">
+          <div className="mx-auto h-12 w-12 bg-[var(--danger-soft)] border border-[var(--danger-border)] flex items-center justify-center">
             <ShieldAlert className="h-6 w-6 text-[var(--danger)]" />
           </div>
 
           <div className="space-y-2">
-            <h1 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+            <h1 className="font-swiss text-lg font-semibold text-[var(--editorial-ink)]">
               Administrator Access Restricted
             </h1>
-            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-              The Studable Trust &amp; Safety Console is restricted to verified platform administrators.
+            <p className="text-sm text-[var(--editorial-ink-muted)] leading-relaxed">
+              The Studable Safety Desk is restricted to verified platform administrators.
             </p>
           </div>
 
-          <div className="p-3.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-xs text-left text-[var(--text-secondary)] space-y-1">
-            <div className="font-semibold text-[var(--text-primary)]">
+          <div className="p-3.5 bg-[var(--editorial-surface)] border border-[var(--editorial-border)] text-xs text-left text-[var(--editorial-ink-muted)] space-y-1">
+            <div className="font-swiss font-semibold text-[var(--editorial-ink)]">
               Security Note
             </div>
             <p>

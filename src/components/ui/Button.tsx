@@ -13,21 +13,21 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantClasses: Record<Variant, string> = {
   primary:
-    'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-foreground)] border border-transparent shadow-[var(--shadow-xs)] active:scale-[0.99]',
+    'bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white border border-transparent active:translate-y-px',
   secondary:
-    'bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--text-primary)] border border-[var(--border-subtle)]',
+    'bg-[var(--editorial-surface)] hover:bg-[var(--bg-subtle)] text-[var(--editorial-ink)] border border-[var(--editorial-border)]',
   outline:
-    'bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] shadow-[var(--shadow-xs)]',
+    'bg-[var(--editorial-bg)] hover:bg-[var(--editorial-surface)] text-[var(--editorial-ink)] border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)]',
   ghost:
-    'bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent',
+    'bg-transparent hover:bg-[var(--editorial-surface)] text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)] border border-transparent',
   danger:
     'bg-[var(--danger-soft)] hover:opacity-90 text-[var(--danger)] border border-[var(--danger-border)]',
 };
 
 const sizeClasses: Record<Size, string> = {
-  sm: 'h-8 px-3 text-xs gap-1.5 rounded-lg',
-  md: 'h-9 px-3.5 text-sm gap-2 rounded-lg',
-  lg: 'h-10 px-4.5 text-sm gap-2 rounded-lg',
+  sm: 'h-8 px-3 text-xs gap-1.5',
+  md: 'h-9 px-3.5 text-sm gap-2',
+  lg: 'h-10 px-5 text-sm gap-2',
 };
 
 export const Button: React.FC<ButtonProps> = ({
@@ -42,7 +42,7 @@ export const Button: React.FC<ButtonProps> = ({
 }) => {
   return (
     <button
-      className={`inline-flex items-center justify-center font-medium whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      className={`inline-flex items-center justify-center font-swiss font-medium whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--editorial-cobalt)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--editorial-bg)] ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
       disabled={disabled || loading}
       {...rest}
     >

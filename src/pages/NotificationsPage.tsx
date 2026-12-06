@@ -7,8 +7,6 @@ import {
   UserCheck,
   UserPlus,
 } from 'lucide-react';
-import { Button } from '../components/ui/Button';
-import { StateView } from '../components/ui/StateView';
 import type { AppNotification } from '../types/domain';
 
 interface NotificationsPageProps {
@@ -17,18 +15,33 @@ interface NotificationsPageProps {
   onOpenNotification: (notification: AppNotification) => void;
 }
 
-function getNotificationIcon(type: AppNotification['type']) {
+function getNotificationMeta(type: AppNotification['type']) {
   switch (type) {
     case 'connection_request':
-      return <UserPlus className="w-4 h-4 text-[var(--accent)]" />;
+      return {
+        label: 'Invitation',
+        icon: <UserPlus className="w-4 h-4 text-[var(--editorial-cobalt)]" />,
+      };
     case 'connection_accepted':
-      return <UserCheck className="w-4 h-4 text-[var(--success)]" />;
+      return {
+        label: 'Connected',
+        icon: <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+      };
     case 'new_message':
-      return <MessageSquare className="w-4 h-4 text-[var(--accent)]" />;
+      return {
+        label: 'Message',
+        icon: <MessageSquare className="w-4 h-4 text-[var(--editorial-cobalt)]" />,
+      };
     case 'moderation':
-      return <ShieldAlert className="w-4 h-4 text-[var(--warning)]" />;
+      return {
+        label: 'Safety',
+        icon: <ShieldAlert className="w-4 h-4 text-[var(--warning)]" />,
+      };
     default:
-      return <Bell className="w-4 h-4 text-[var(--text-secondary)]" />;
+      return {
+        label: 'Update',
+        icon: <Bell className="w-4 h-4 text-[var(--editorial-ink-muted)]" />,
+      };
   }
 }
 
@@ -40,73 +53,99 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
-        <div>
-          <p className="text-xs font-medium text-[var(--text-muted)]">Activity</p>
-          <h1 className="text-2xl font-bold text-[var(--text-primary)] mt-1">
+    <div className="max-w-3xl space-y-7 font-inter">
+      <header className="border-b border-[var(--editorial-border)] pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-subtle)]">
+            Inbox
+          </p>
+          <h1 className="font-swiss font-semibold text-3xl tracking-[-0.03em] text-[var(--editorial-ink)]">
             Notifications
           </h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Connection invitations, replies, and account updates.
+          <p className="text-sm text-[var(--editorial-ink-muted)]">
+            {unreadCount > 0 ? (
+              <>
+                <strong className="font-swiss text-[var(--editorial-ink)] tabular-nums">
+                  {unreadCount}
+                </strong>{' '}
+                unread {unreadCount === 1 ? 'update' : 'updates'} from your conversations and peers.
+              </>
+            ) : (
+              'Connection invitations, replies, and account updates.'
+            )}
           </p>
         </div>
 
         {unreadCount > 0 && (
-          <Button
-            size="sm"
-            variant="outline"
-            leftIcon={<CheckCheck className="w-3.5 h-3.5" />}
+          <button
+            type="button"
             onClick={onMarkAllRead}
+            className="self-start sm:self-auto px-3.5 h-9 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)] hover:text-[var(--editorial-cobalt)] text-xs font-swiss font-medium text-[var(--editorial-ink)] inline-flex items-center gap-1.5 cursor-pointer"
           >
+            <CheckCheck className="w-3.5 h-3.5" />
             Mark all read ({unreadCount})
-          </Button>
+          </button>
         )}
-      </div>
+      </header>
 
       {notifications.length === 0 ? (
-        <StateView
-          kind="empty"
-          title="All caught up"
-          description="New connection requests, accepted invitations, and unread message alerts will appear here."
-        />
+        <div className="border border-dashed border-[var(--editorial-border-strong)] p-8 text-center space-y-2">
+          <Bell className="w-5 h-5 text-[var(--editorial-ink-subtle)] mx-auto" />
+          <h2 className="font-swiss font-semibold text-base text-[var(--editorial-ink)]">
+            All caught up
+          </h2>
+          <p className="text-xs sm:text-sm text-[var(--editorial-ink-muted)] max-w-md mx-auto leading-relaxed">
+            New connection requests, accepted invitations, and unread direct messages will appear
+            here.
+          </p>
+        </div>
       ) : (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)] overflow-hidden">
-          {notifications.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onOpenNotification(item)}
-              className={`w-full px-4 sm:px-5 py-4 flex items-start gap-3.5 text-left hover:bg-[var(--bg-subtle)]/50 cursor-pointer ${
-                !item.read ? 'bg-[var(--accent-soft)]/35' : ''
-              }`}
-            >
-              <div className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-center shrink-0 mt-0.5">
-                {getNotificationIcon(item.type)}
-              </div>
+        <div className="border border-[var(--editorial-border)] divide-y divide-[var(--editorial-border)]">
+          {notifications.map((item) => {
+            const meta = getNotificationMeta(item.type);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onOpenNotification(item)}
+                className={`w-full px-4 sm:px-5 py-4 flex items-start gap-4 text-left transition-colors cursor-pointer border-l-2 ${
+                  !item.read
+                    ? 'border-l-[var(--editorial-cobalt)] bg-[var(--editorial-surface)]/80 hover:bg-[var(--editorial-surface)]'
+                    : 'border-l-transparent bg-[var(--editorial-bg)] hover:bg-[var(--editorial-surface)]/45'
+                }`}
+              >
+                <div className="w-9 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-bg)] flex items-center justify-center shrink-0 mt-0.5">
+                  {meta.icon}
+                </div>
 
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[10px] font-swiss uppercase tracking-[0.1em] text-[var(--editorial-cobalt)]">
+                        {meta.label}
+                      </span>
+                      {!item.read && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[var(--editorial-cobalt)]"
+                          aria-label="Unread"
+                        />
+                      )}
+                    </div>
+                    <span className="text-[11px] font-swiss text-[var(--editorial-ink-subtle)] tabular-nums shrink-0">
+                      {item.timestamp}
+                    </span>
+                  </div>
+
+                  <p className="font-swiss font-semibold text-sm text-[var(--editorial-ink)]">
                     {item.title}
                   </p>
-                  <span className="text-[11px] text-[var(--text-muted)] shrink-0">
-                    {item.timestamp}
-                  </span>
+                  <p className="text-xs sm:text-[13px] text-[var(--editorial-ink-muted)] leading-relaxed">
+                    {item.description}
+                  </p>
                 </div>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-                  {item.description}
-                </p>
-              </div>
-
-              {!item.read && (
-                <span
-                  className="w-2 h-2 rounded-full bg-[var(--accent)] mt-2 shrink-0"
-                  aria-label="Unread"
-                />
-              )}
-            </button>
-          ))}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

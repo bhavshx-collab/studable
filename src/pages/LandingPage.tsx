@@ -1,16 +1,20 @@
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDownRight,
   ArrowRight,
   Menu,
+  Mic,
+  MessageSquare,
   Moon,
   Sun,
+  Video,
   X,
 } from 'lucide-react';
 import heroPhoto from '../assets/images/editorial_hero.jpg';
 import conversationPhoto from '../assets/images/editorial_conversation.jpg';
 import communityPhoto from '../assets/images/editorial_community.jpg';
+import { StudableLogo } from '../components/brand/StudableLogo';
 import { useTheme } from '../utils/theme';
 
 interface LandingPageProps {
@@ -18,6 +22,8 @@ interface LandingPageProps {
   onLogin: () => void;
   onOpenAdminPreview?: () => void;
 }
+
+type PreviewTab = 'discover' | 'connect' | 'conversations';
 
 const EASE_SWISS: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -28,23 +34,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 }) => {
   const { theme, toggleTheme } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activePreview, setActivePreview] = useState<PreviewTab>('discover');
+  const shouldReduceMotion = useReducedMotion();
+
+  const revealMotion = shouldReduceMotion
+    ? {}
+    : {
+        initial: { opacity: 0, y: 12 },
+        whileInView: { opacity: 1, y: 0 },
+        viewport: { once: true, amount: 0.2 },
+        transition: { duration: 0.45, ease: EASE_SWISS },
+      };
+
+  const heroMotion = shouldReduceMotion
+    ? {}
+    : {
+        initial: { opacity: 0, y: 12 },
+        animate: { opacity: 1, y: 0 },
+        transition: { duration: 0.5, ease: EASE_SWISS },
+      };
 
   return (
     <div className="min-h-screen bg-[var(--editorial-bg)] text-[var(--editorial-ink)] font-inter selection:bg-[var(--editorial-cobalt)] selection:text-white flex flex-col">
       {/* Minimal Branded Navigation */}
       <header className="sticky top-0 z-40 border-b border-[var(--editorial-border)] bg-[var(--editorial-bg)]/95 backdrop-blur-sm">
-        <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 h-16 flex items-center justify-between gap-6">
+        <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 h-15 flex items-center justify-between gap-6">
           <a
             href="#top"
-            className="inline-flex items-center gap-2.5 text-[var(--editorial-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--editorial-cobalt)]"
+            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--editorial-cobalt)]"
           >
-            <span
-              aria-hidden="true"
-              className="w-2.5 h-2.5 bg-[var(--editorial-cobalt)] inline-block"
-            />
-            <span className="font-swiss font-semibold text-base tracking-[-0.03em]">
-              Studable
-            </span>
+            <StudableLogo size="md" />
           </a>
 
           <nav
@@ -58,16 +77,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               How it works
             </a>
             <a
-              href="#communication"
+              href="#inside-studable"
               className="hover:text-[var(--editorial-ink)] transition-colors"
             >
-              Conversations
+              Product
             </a>
             <a
               href="#safety"
               className="hover:text-[var(--editorial-ink)] transition-colors"
             >
-              Safety &amp; Privacy
+              Safety
             </a>
           </nav>
 
@@ -77,7 +96,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={toggleTheme}
               aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
               title={theme === 'dark' ? 'Warm paper light mode' : 'Charcoal dark mode'}
-              className="w-9 h-9 inline-flex items-center justify-center border border-[var(--editorial-border)] hover:border-[var(--editorial-border-strong)] text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)] cursor-pointer"
+              className="w-9 h-9 inline-flex items-center justify-center border border-[var(--editorial-border)] hover:border-[var(--editorial-border-strong)] text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--editorial-cobalt)]"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -85,7 +104,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={onLogin}
-              className="px-3.5 h-9 text-[13px] font-medium text-[var(--editorial-ink)] hover:text-[var(--editorial-cobalt)] cursor-pointer"
+              className="px-3.5 h-9 text-[13px] font-medium text-[var(--editorial-ink)] hover:text-[var(--editorial-cobalt)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--editorial-cobalt)]"
             >
               Sign in
             </button>
@@ -93,10 +112,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={onStartConnecting}
-              className="px-4 h-9 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white text-[13px] font-swiss font-medium tracking-[-0.01em] inline-flex items-center gap-2 cursor-pointer"
+              className="group px-4 h-9 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white text-[13px] font-swiss font-medium tracking-[-0.01em] inline-flex items-center gap-2 cursor-pointer active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--editorial-cobalt)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--editorial-bg)]"
             >
               Find your people
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
             </button>
           </div>
 
@@ -124,28 +143,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         {/* Mobile Menu Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-t border-[var(--editorial-border)] bg-[var(--editorial-bg)] px-5 py-5 space-y-4">
-            <div className="flex flex-col space-y-3 text-sm font-medium text-[var(--editorial-ink)]">
+          <div className="md:hidden border-t border-[var(--editorial-border)] bg-[var(--editorial-bg)] px-5 py-4 space-y-4">
+            <div className="flex flex-col space-y-2.5 text-sm font-medium text-[var(--editorial-ink)]">
               <a
                 href="#how-it-works"
                 onClick={() => setMobileMenuOpen(false)}
-                className="py-1 border-b border-[var(--editorial-border)]"
+                className="py-1.5 border-b border-[var(--editorial-border)]"
               >
                 How it works
               </a>
               <a
-                href="#communication"
+                href="#inside-studable"
                 onClick={() => setMobileMenuOpen(false)}
-                className="py-1 border-b border-[var(--editorial-border)]"
+                className="py-1.5 border-b border-[var(--editorial-border)]"
               >
-                Conversations
+                Product
               </a>
               <a
                 href="#safety"
                 onClick={() => setMobileMenuOpen(false)}
-                className="py-1 border-b border-[var(--editorial-border)]"
+                className="py-1.5 border-b border-[var(--editorial-border)]"
               >
-                Safety &amp; Privacy
+                Safety
               </a>
             </div>
             <div className="flex flex-col gap-2.5 pt-1">
@@ -178,29 +197,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <main id="top" className="flex-1">
         {/* 1. Bold Editorial Hero */}
         <section className="border-b border-[var(--editorial-border)]">
-          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 pt-10 pb-14 lg:pt-16 lg:pb-20">
+          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 pt-8 pb-11 lg:pt-12 lg:pb-16">
             <motion.div
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55, ease: EASE_SWISS }}
+              {...heroMotion}
               className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start"
             >
               {/* Left Typographic Column */}
-              <div className="lg:col-span-7 space-y-7 lg:pr-6">
+              <div className="lg:col-span-7 space-y-6 lg:pr-6">
                 <div className="flex items-center gap-3 text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
                   <span>00</span>
                   <span className="w-8 h-px bg-[var(--editorial-border-strong)]" />
-                  <span>Students &amp; Professionals · Direct Dialogue</span>
+                  <span>For students &amp; professionals</span>
                 </div>
 
-                <h1 className="font-swiss font-semibold text-[clamp(2.6rem,5.6vw,5.15rem)] leading-[0.98] tracking-[-0.035em] text-[var(--editorial-ink)]">
+                <h1 className="font-swiss font-semibold text-[clamp(2.5rem,5.4vw,4.95rem)] leading-[0.98] tracking-[-0.035em] text-[var(--editorial-ink)]">
                   The world is full of people.{' '}
                   <span className="font-editorial italic font-normal text-[1.06em] tracking-[-0.015em] text-[var(--editorial-cobalt)] block sm:inline">
                     Find yours.
                   </span>
                 </h1>
 
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 pt-2 border-t border-[var(--editorial-border)]">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-5 pt-4 border-t border-[var(--editorial-border)]">
                   <p className="sm:col-span-7 text-base sm:text-[17px] leading-[1.6] text-[var(--editorial-ink-muted)]">
                     Meet like-minded people, exchange ideas and build meaningful connections through
                     real conversations.
@@ -210,18 +227,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <button
                       type="button"
                       onClick={onStartConnecting}
-                      className="w-full sm:w-auto px-6 h-12 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss font-medium text-sm tracking-[-0.01em] inline-flex items-center justify-center gap-2.5 cursor-pointer"
+                      className="group w-full sm:w-auto px-6 h-12 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss font-medium text-sm tracking-[-0.01em] inline-flex items-center justify-center gap-2.5 cursor-pointer active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--editorial-cobalt)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--editorial-bg)]"
                     >
                       Find your people
-                      <ArrowRight className="w-4 h-4" />
+                      <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                     </button>
 
                     <a
                       href="#how-it-works"
-                      className="inline-flex items-center gap-1.5 text-sm font-swiss font-medium text-[var(--editorial-ink)] hover:text-[var(--editorial-cobalt)] py-1 border-b border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)]"
+                      className="group inline-flex items-center gap-1.5 text-sm font-swiss font-medium text-[var(--editorial-ink)] hover:text-[var(--editorial-cobalt)] py-1 border-b border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)]"
                     >
                       Explore how it works
-                      <ArrowDownRight className="w-3.5 h-3.5" />
+                      <ArrowDownRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:translate-y-0.5" />
                     </a>
                   </div>
                 </div>
@@ -229,17 +246,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
               {/* Right Editorial Photograph */}
               <div className="lg:col-span-5">
-                <figure className="space-y-2.5">
+                <figure className="group space-y-2">
                   <div className="aspect-[4/3] lg:aspect-[5/4] overflow-hidden bg-[var(--editorial-surface)] border border-[var(--editorial-border)]">
                     <img
                       src={heroPhoto}
-                      alt="Two peers engaged in an unhurried real-world conversation beside a sunlit architectural window"
-                      className="w-full h-full object-cover object-center"
+                      alt="Two people having an open conversation with a notebook beside a sunlit window"
+                      loading="eager"
+                      decoding="async"
+                      fetchPriority="high"
+                      className="w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.02] motion-reduce:transform-none"
                     />
                   </div>
                   <figcaption className="flex items-center justify-between text-[11px] font-swiss uppercase tracking-[0.08em] text-[var(--editorial-ink-subtle)]">
-                    <span>Fig. 01 — Curious minds, direct dialogue</span>
-                    <span>1-on-1 Space</span>
+                    <span>Fig. 01 — Real conversation, person to person</span>
+                    <span>Shared Curiosity</span>
                   </figcaption>
                 </figure>
               </div>
@@ -249,77 +269,76 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         {/* 2. Human Connection & Problem Statement */}
         <section className="border-b border-[var(--editorial-border)]">
-          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-16 lg:py-24">
+          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-12 lg:py-16">
             <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: 0.55, ease: EASE_SWISS }}
-              className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start"
+              {...revealMotion}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
             >
-              <div className="lg:col-span-4 space-y-6">
+              <div className="lg:col-span-4 space-y-4">
                 <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
                   01 / Why Studable Exists
                 </div>
 
-                <figure className="space-y-2.5">
-                  <div className="aspect-[3/4] overflow-hidden bg-[var(--editorial-surface)] border border-[var(--editorial-border)]">
+                <figure className="group space-y-2">
+                  <div className="aspect-[4/5] sm:aspect-[3/4] overflow-hidden bg-[var(--editorial-surface)] border border-[var(--editorial-border)]">
                     <img
                       src={communityPhoto}
-                      alt="Two professionals walking together through a sunlit courtyard after a seminar, deep in conversation"
-                      className="w-full h-full object-cover object-top"
+                      alt="Two people walking together through a sunlit courtyard talking naturally"
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover object-top transition-transform duration-700 ease-out group-hover:scale-[1.02] motion-reduce:transform-none"
                     />
                   </div>
                   <figcaption className="text-[11px] font-swiss uppercase tracking-[0.08em] text-[var(--editorial-ink-subtle)]">
-                    Fig. 02 — Conversations shouldn&apos;t require an introduction
+                    Fig. 02 — Good conversations change where you go next
                   </figcaption>
                 </figure>
               </div>
 
-              <div className="lg:col-span-8 lg:pl-8 space-y-8">
-                <h2 className="font-swiss font-semibold text-[clamp(1.85rem,3.6vw,3.1rem)] leading-[1.08] tracking-[-0.03em] text-[var(--editorial-ink)]">
+              <div className="lg:col-span-8 lg:pl-6 space-y-6">
+                <h2 className="font-swiss font-semibold text-[clamp(1.8rem,3.4vw,2.9rem)] leading-[1.08] tracking-[-0.03em] text-[var(--editorial-ink)]">
                   Most platforms give you an audience.{' '}
                   <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
                     Very few give you a conversation.
                   </span>
                 </h2>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-6 border-t border-[var(--editorial-border)] text-[15px] leading-[1.7] text-[var(--editorial-ink-muted)]">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-5 border-t border-[var(--editorial-border)] text-[15px] leading-[1.68] text-[var(--editorial-ink-muted)]">
                   <p>
-                    Students and working professionals spend hours scrolling through curated feeds,
-                    polished status updates, and endless comment threads—surrounded by activity yet
-                    rarely speaking directly with someone who shares their questions.
+                    It has never been easier to follow thousands of people, yet harder to actually
+                    sit down and talk with one person who shares what you care about—whether
+                    you are figuring out your next career step or exploring a subject deeply.
                   </p>
                   <p>
-                    Studable removes the public stage. Instead of performing for strangers or collecting
-                    passive contacts, you browse thoughtful peers or step straight into a real-time
-                    one-on-one conversation built around shared curiosity.
+                    Studable replaces endless scrolling with calm, direct conversation. Instead of
+                    posting for attention, you find thoughtful peers and talk face to face, by
+                    voice, or over message when you both want to listen.
                   </p>
                 </div>
 
-                <div className="pt-6 border-t border-[var(--editorial-border)] grid grid-cols-1 sm:grid-cols-3 gap-6">
+                <div className="pt-5 border-t border-[var(--editorial-border)] grid grid-cols-1 sm:grid-cols-3 gap-6">
                   <div>
                     <p className="font-swiss font-medium text-xs uppercase tracking-[0.1em] text-[var(--editorial-cobalt)]">
-                      No public feeds
+                      No noise
                     </p>
                     <p className="mt-1.5 text-sm text-[var(--editorial-ink-muted)] leading-relaxed">
-                      Attention stays on the person in front of you, never on viral performance.
+                      Your attention stays on the person across from you, not an algorithmic feed.
                     </p>
                   </div>
                   <div>
                     <p className="font-swiss font-medium text-xs uppercase tracking-[0.1em] text-[var(--editorial-cobalt)]">
-                      No vanity metrics
+                      Honest context
                     </p>
                     <p className="mt-1.5 text-sm text-[var(--editorial-ink-muted)] leading-relaxed">
-                      Profiles foreground interests, skills, and context—never follower counts.
+                      See what someone is studying, building, or happy to mentor on—without follower counts.
                     </p>
                   </div>
                   <div>
                     <p className="font-swiss font-medium text-xs uppercase tracking-[0.1em] text-[var(--editorial-cobalt)]">
-                      Shared intent
+                      Career &amp; craft
                     </p>
                     <p className="mt-1.5 text-sm text-[var(--editorial-ink-muted)] leading-relaxed">
-                      Every conversation starts either by thoughtful discovery or mutual match consent.
+                      Ask real questions to people working in fields you want to understand better.
                     </p>
                   </div>
                 </div>
@@ -330,22 +349,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         {/* 3. Discover, Connect & Build Relationships */}
         <section id="how-it-works" className="border-b border-[var(--editorial-border)]">
-          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-16 lg:py-24">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pb-12 border-b border-[var(--editorial-border)] items-end">
-              <div className="lg:col-span-7 space-y-3">
+          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-12 lg:py-16">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-8 border-b border-[var(--editorial-border)] items-end">
+              <div className="lg:col-span-7 space-y-2.5">
                 <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
                   02 / How Studable Works
                 </div>
-                <h2 className="font-swiss font-semibold text-[clamp(1.85rem,3.4vw,3rem)] leading-[1.08] tracking-[-0.03em]">
-                  Three deliberate ways people{' '}
+                <h2 className="font-swiss font-semibold text-[clamp(1.8rem,3.3vw,2.85rem)] leading-[1.08] tracking-[-0.03em]">
+                  Three simple steps from{' '}
                   <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
-                    find each other.
+                    strangers to peers.
                   </span>
                 </h2>
               </div>
               <p className="lg:col-span-5 text-[15px] leading-[1.65] text-[var(--editorial-ink-muted)]">
-                Whether you prefer exploring profiles quietly or jumping straight into an unscripted
-                dialogue, Studable keeps the path simple.
+                Explore profiles at your own pace, or step straight into a live conversation with
+                someone who wants to talk right now.
               </p>
             </div>
 
@@ -353,47 +372,44 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {[
                 {
                   index: '01',
-                  eyebrow: 'Directory',
+                  eyebrow: 'Find peers',
                   title: 'Discover',
                   summary:
-                    'Browse real profiles across disciplines, filter by students or working professionals, and search by skills, languages, or topics worth discussing.',
+                    'Browse real people by what they study, work on, or care about. Reach out to someone whose curiosity or career path speaks to yours.',
                   points: [
-                    'Filter by academic focus, industry role, or live availability',
-                    'Read bios and conversation interests before reaching out',
+                    'Search across students, builders, founders, and mentors',
+                    'Read what someone is working on before saying hello',
                   ],
                 },
                 {
                   index: '02',
-                  eyebrow: 'Real-Time Matching',
+                  eyebrow: 'Talk live',
                   title: 'Connect',
                   summary:
-                    'Enter Connect Live when you have time for a conversation right now. Match spontaneously at random or narrow the queue around a shared topic.',
+                    'When you are free to talk, join Connect Live to be paired one-on-one—either spontaneously or around a shared interest or question.',
                   points: [
-                    'Choose text chat, audio call, or video call from one studio',
-                    'Review each match proposal and topic before either side joins',
+                    'Pick text, voice, or video depending on your mood',
+                    'Both people see the topic and accept before entering',
                   ],
                 },
                 {
                   index: '03',
-                  eyebrow: 'Continuity',
+                  eyebrow: 'Keep talking',
                   title: 'Build Relationships',
                   summary:
-                    'When a conversation resonates, send a connection request. Accepted connections remain in your network for ongoing one-on-one messaging.',
+                    'Good conversations shouldn’t end when a call finishes. Send a connection request anytime to keep exchanging advice, feedback, and ideas.',
                   points: [
-                    'Keep conversations alive beyond a single random session',
-                    'Manage incoming requests cleanly without public noise',
+                    'Stay in touch through quiet one-on-one messages',
+                    'Grow an honest circle across schools and industries',
                   ],
                 },
               ].map((step) => (
                 <motion.article
                   key={step.index}
-                  initial={{ opacity: 0, y: 12 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true, amount: 0.25 }}
-                  transition={{ duration: 0.45, ease: EASE_SWISS }}
-                  className="py-10 lg:py-12 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start"
+                  {...revealMotion}
+                  className="py-8 lg:py-9 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-10 items-start"
                 >
-                  <div className="lg:col-span-4 flex items-baseline gap-5">
+                  <div className="lg:col-span-4 flex items-baseline gap-4">
                     <span className="font-editorial italic text-4xl sm:text-5xl text-[var(--editorial-cobalt)] leading-none">
                       {step.index}
                     </span>
@@ -401,17 +417,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-subtle)]">
                         {step.eyebrow}
                       </p>
-                      <h3 className="font-swiss font-semibold text-2xl sm:text-3xl tracking-[-0.025em] text-[var(--editorial-ink)] mt-1">
+                      <h3 className="font-swiss font-semibold text-2xl sm:text-[26px] tracking-[-0.025em] text-[var(--editorial-ink)] mt-0.5">
                         {step.title}
                       </h3>
                     </div>
                   </div>
 
-                  <p className="lg:col-span-5 text-[15px] leading-[1.7] text-[var(--editorial-ink-muted)]">
+                  <p className="lg:col-span-5 text-[15px] leading-[1.68] text-[var(--editorial-ink-muted)]">
                     {step.summary}
                   </p>
 
-                  <ul className="lg:col-span-3 space-y-2.5 text-[13px] text-[var(--editorial-ink)] border-l border-[var(--editorial-border)] pl-4">
+                  <ul className="lg:col-span-3 space-y-2 text-[13px] text-[var(--editorial-ink)] border-l border-[var(--editorial-border)] pl-4">
                     {step.points.map((point) => (
                       <li key={point} className="leading-relaxed">
                         {point}
@@ -424,30 +440,280 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 4. Text, Audio & Video Communication */}
-        <section id="communication" className="border-b border-[var(--editorial-border)]">
-          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-16 lg:py-24">
-            <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: 0.55, ease: EASE_SWISS }}
-              className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start"
-            >
-              <div className="lg:col-span-6 space-y-8">
-                <div className="space-y-3">
+        {/* 4. Actual Studable Interface Previews (Interactive Showcase) */}
+        <section id="inside-studable" className="border-b border-[var(--editorial-border)]">
+          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-12 lg:py-16">
+            <motion.div {...revealMotion} className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
+                <div className="lg:col-span-6 space-y-2">
                   <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
-                    03 / Modes of Presence
+                    03 / Inside Studable
                   </div>
-                  <h2 className="font-swiss font-semibold text-[clamp(1.85rem,3.4vw,2.9rem)] leading-[1.08] tracking-[-0.03em]">
-                    Talk in the medium that fits{' '}
+                  <h2 className="font-swiss font-semibold text-[clamp(1.75rem,3.1vw,2.6rem)] leading-[1.08] tracking-[-0.03em]">
+                    A calm space built around{' '}
+                    <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
+                      listening.
+                    </span>
+                  </h2>
+                </div>
+
+                {/* Swiss Tab Switcher */}
+                <div className="lg:col-span-6 flex flex-wrap lg:justify-end gap-2">
+                  {(
+                    [
+                      { id: 'discover', label: '01 · Discover' },
+                      { id: 'connect', label: '02 · Live Matching' },
+                      { id: 'conversations', label: '03 · Conversations' },
+                    ] as { id: PreviewTab; label: string }[]
+                  ).map((tab) => {
+                    const active = activePreview === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActivePreview(tab.id)}
+                        aria-pressed={active}
+                        className={`px-4 h-9 text-xs font-swiss font-medium tracking-[0.02em] border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)] border-[var(--editorial-ink)]'
+                            : 'bg-transparent text-[var(--editorial-ink-muted)] border-[var(--editorial-border)] hover:border-[var(--editorial-border-strong)] hover:text-[var(--editorial-ink)]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Framed Architectural Preview Stage */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 border border-[var(--editorial-border)] bg-[var(--editorial-surface)]">
+                {/* Left Context Caption */}
+                <div className="lg:col-span-4 p-6 sm:p-8 border-b lg:border-b-0 lg:border-r border-[var(--editorial-border)] flex flex-col justify-between gap-6">
+                  <div className="space-y-3">
+                    <span className="text-[11px] font-swiss uppercase tracking-[0.12em] text-[var(--editorial-cobalt)]">
+                      Illustrative workspace preview
+                    </span>
+                    <h3 className="font-swiss font-semibold text-xl text-[var(--editorial-ink)]">
+                      {activePreview === 'discover' && 'Browse real people by interests and craft'}
+                      {activePreview === 'connect' && 'Pair live around a topic you choose'}
+                      {activePreview === 'conversations' && 'Talk without distraction, and stay connected'}
+                    </h3>
+                    <p className="text-sm leading-relaxed text-[var(--editorial-ink-muted)]">
+                      {activePreview === 'discover' &&
+                        'Filter between students and working professionals, check who is open to talking right now, and read what someone cares about before saying hello.'}
+                      {activePreview === 'connect' &&
+                        'Choose text, voice, or video, check your microphone and camera beforehand, and review every match proposal together before a call opens.'}
+                      {activePreview === 'conversations' &&
+                        'Whether inside a live video call or a quiet text thread, you can ask questions, send a connection request, or politely step away at any moment.'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onStartConnecting}
+                    className="group self-start inline-flex items-center gap-2 text-xs font-swiss font-medium uppercase tracking-[0.08em] text-[var(--editorial-ink)] hover:text-[var(--editorial-cobalt)] cursor-pointer"
+                  >
+                    Try Studable yourself
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                  </button>
+                </div>
+
+                {/* Right Authentic UI Frame */}
+                <div className="lg:col-span-8 p-5 sm:p-8 bg-[var(--editorial-bg)]">
+                  {activePreview === 'discover' && (
+                    <div className="border border-[var(--editorial-border)] bg-[var(--editorial-bg)] divide-y divide-[var(--editorial-border)]">
+                      <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-[var(--editorial-surface)]">
+                        <span className="font-swiss text-xs font-medium text-[var(--editorial-ink)]">
+                          Discover · Directory Filters
+                        </span>
+                        <div className="flex items-center gap-1.5 text-[11px] font-swiss">
+                          <span className="px-2 py-0.5 border border-[var(--editorial-ink)] text-[var(--editorial-ink)]">
+                            All
+                          </span>
+                          <span className="px-2 py-0.5 border border-[var(--editorial-border)] text-[var(--editorial-ink-muted)]">
+                            Students
+                          </span>
+                          <span className="px-2 py-0.5 border border-[var(--editorial-border)] text-[var(--editorial-ink-muted)]">
+                            Professionals
+                          </span>
+                        </div>
+                      </div>
+
+                      {[
+                        {
+                          initials: 'MK',
+                          name: 'Meera Krishnan',
+                          role: 'Industrial Design Student · Portfolio & systems thinking',
+                          tags: ['Design', 'Education', 'Research'],
+                          action: 'View Profile',
+                        },
+                        {
+                          initials: 'DL',
+                          name: 'Daniel Lindqvist',
+                          role: 'Staff Backend Engineer · Happy to talk architecture & early careers',
+                          tags: ['Programming', 'Career Development'],
+                          action: 'Connect',
+                        },
+                      ].map((row) => (
+                        <div
+                          key={row.name}
+                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                        >
+                          <div className="flex items-start gap-3">
+                            <div className="w-9 h-9 border border-[var(--editorial-border-strong)] bg-[var(--editorial-surface)] flex items-center justify-center font-swiss text-xs font-semibold shrink-0">
+                              {row.initials}
+                            </div>
+                            <div className="space-y-1">
+                              <p className="font-swiss font-semibold text-sm text-[var(--editorial-ink)]">
+                                {row.name}
+                              </p>
+                              <p className="text-xs text-[var(--editorial-ink-muted)]">
+                                {row.role}
+                              </p>
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {row.tags.map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="px-2 py-0.5 text-[11px] border border-[var(--editorial-border)] text-[var(--editorial-ink-muted)]"
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="self-start sm:self-center px-3 py-1.5 text-xs font-swiss font-medium border border-[var(--editorial-border-strong)] text-[var(--editorial-ink)] shrink-0">
+                            {row.action}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {activePreview === 'connect' && (
+                    <div className="border border-[var(--editorial-border)] bg-[var(--editorial-bg)]">
+                      <div className="px-4 py-3 border-b border-[var(--editorial-border)] bg-[var(--editorial-surface)] flex flex-wrap items-center justify-between gap-3">
+                        <span className="font-swiss text-xs font-medium text-[var(--editorial-ink)]">
+                          Connect Live · Match Proposal
+                        </span>
+                        <div className="flex items-center gap-2 text-[11px] font-swiss text-[var(--editorial-ink-muted)]">
+                          <span className="inline-flex items-center gap-1">
+                            <MessageSquare className="w-3 h-3" /> Text
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Mic className="w-3 h-3" /> Audio
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[var(--editorial-cobalt)] font-semibold">
+                            <Video className="w-3 h-3" /> Video
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--editorial-border)]">
+                          <div>
+                            <p className="text-[11px] font-swiss uppercase tracking-[0.1em] text-[var(--editorial-cobalt)]">
+                              Topic matched
+                            </p>
+                            <p className="font-swiss font-semibold text-base text-[var(--editorial-ink)] mt-0.5">
+                              Switching from academia into applied product engineering
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-start gap-3.5">
+                          <div className="w-10 h-10 border border-[var(--editorial-border-strong)] bg-[var(--editorial-surface)] flex items-center justify-center font-swiss text-xs font-semibold shrink-0">
+                            SO
+                          </div>
+                          <div className="space-y-1">
+                            <p className="font-swiss font-semibold text-sm text-[var(--editorial-ink)]">
+                              Soraia Oliveira · Mentor
+                            </p>
+                            <p className="text-xs text-[var(--editorial-ink-muted)] leading-relaxed">
+                              Former physics researcher now leading developer tools teams. Always glad
+                              to compare notes on career transitions.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="pt-3 border-t border-[var(--editorial-border)] flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <span className="text-[var(--editorial-ink-subtle)]">
+                            Camera &amp; mic stay paused until both people accept
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="px-3 py-1.5 border border-[var(--editorial-border-strong)] font-swiss text-[var(--editorial-ink)]">
+                              Pass
+                            </span>
+                            <span className="px-3.5 py-1.5 bg-[var(--editorial-cobalt)] text-white font-swiss font-medium">
+                              Accept Match
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {activePreview === 'conversations' && (
+                    <div className="border border-[var(--editorial-border)] bg-[var(--editorial-bg)]">
+                      <div className="px-4 py-3 border-b border-[var(--editorial-border)] bg-[var(--editorial-surface)] flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-7 h-7 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] flex items-center justify-center font-swiss text-[11px] font-semibold">
+                            AR
+                          </div>
+                          <div>
+                            <p className="font-swiss font-semibold text-xs text-[var(--editorial-ink)]">
+                              Arjun Raman
+                            </p>
+                            <p className="text-[11px] text-[var(--editorial-ink-subtle)]">
+                              Topic: First-year design &amp; engineering internships
+                            </p>
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1 border border-[var(--editorial-border-strong)] text-[11px] font-swiss font-medium">
+                          Connect
+                        </span>
+                      </div>
+
+                      <div className="p-5 space-y-3 text-xs sm:text-[13px]">
+                        <div className="max-w-md border border-[var(--editorial-border)] bg-[var(--editorial-surface)] p-3 text-[var(--editorial-ink)] leading-relaxed">
+                          When you moved from personal class projects to applying for teams, what made
+                          your portfolio stand out most?
+                        </div>
+                        <div className="max-w-md ml-auto bg-[var(--editorial-cobalt)] text-white p-3 leading-relaxed">
+                          Writing honestly about one messy trade-off I actually had to solve—way more
+                          than polishing ten screenshots. Happy to look over yours if you want.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        </section>
+
+        {/* 5. Text, Audio & Video Communication */}
+        <section id="communication" className="border-b border-[var(--editorial-border)]">
+          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-12 lg:py-16">
+            <motion.div
+              {...revealMotion}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
+            >
+              <div className="lg:col-span-6 space-y-6">
+                <div className="space-y-2.5">
+                  <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
+                    04 / How You Talk
+                  </div>
+                  <h2 className="font-swiss font-semibold text-[clamp(1.8rem,3.3vw,2.75rem)] leading-[1.08] tracking-[-0.03em]">
+                    Talk in the way that fits{' '}
                     <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
                       the moment.
                     </span>
                   </h2>
-                  <p className="text-[15px] leading-[1.68] text-[var(--editorial-ink-muted)] max-w-xl">
-                    Some ideas unfold best over quiet writing; others need a quick voice conversation
-                    or face-to-face screen presence. Studable supports all three seamlessly.
+                  <p className="text-[15px] leading-[1.65] text-[var(--editorial-ink-muted)] max-w-xl">
+                    Some ideas are easier to write out thoughtfully; others flow faster over a voice
+                    or video conversation. Move cleanly between all three.
                   </p>
                 </div>
 
@@ -455,23 +721,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {[
                     {
                       mode: 'Text Chat',
-                      tag: 'Thoughtful pace',
-                      desc: 'Real-time one-on-one text messaging with live typing awareness, message status, and persistent history once you connect.',
+                      tag: 'Quiet & thoughtful',
+                      desc: 'Start with written messages when you want space to think, share links, or chat from a library or commute.',
                     },
                     {
                       mode: 'Audio Call',
-                      tag: 'Voice-first focus',
-                      desc: 'Low-latency peer-to-peer audio calls with an integrated microphone level check before joining, keeping conversation effortless and distraction-free.',
+                      tag: 'Voice without camera pressure',
+                      desc: 'Check your microphone before entering, then talk directly by voice without needing to be on video.',
                     },
                     {
                       mode: 'Video Call',
-                      tag: 'Face-to-face dialogue',
-                      desc: 'Direct WebRTC video sessions with local camera preview, mute and camera controls, mobile camera switching, and side-by-side text chat.',
+                      tag: 'Face to face',
+                      desc: 'Preview your camera first, keep live text chat open alongside the call, and mute or step away cleanly whenever you want.',
                     },
                   ].map((item) => (
                     <div
                       key={item.mode}
-                      className="py-5 grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-baseline"
+                      className="py-4 grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-baseline"
                     >
                       <div className="sm:col-span-4">
                         <h3 className="font-swiss font-semibold text-base text-[var(--editorial-ink)]">
@@ -490,16 +756,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <div className="lg:col-span-6">
-                <figure className="space-y-2.5">
+                <figure className="group space-y-2">
                   <div className="aspect-[4/3] overflow-hidden bg-[var(--editorial-surface)] border border-[var(--editorial-border)]">
                     <img
                       src={conversationPhoto}
-                      alt="A creative professional smiling naturally during an audio and video conversation at a sunlit desk"
-                      className="w-full h-full object-cover object-center"
+                      alt="A designer smiling naturally during a calm conversation from a desk"
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.02] motion-reduce:transform-none"
                     />
                   </div>
                   <figcaption className="flex items-center justify-between text-[11px] font-swiss uppercase tracking-[0.08em] text-[var(--editorial-ink-subtle)]">
-                    <span>Fig. 03 — Peer-to-peer audio &amp; video studio</span>
+                    <span>Fig. 03 — Text, voice, or video on your terms</span>
                     <span>Preview First</span>
                   </figcaption>
                 </figure>
@@ -508,58 +776,58 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 5. Trust, Privacy & Safety */}
+        {/* 6. Trust, Privacy & Safety */}
         <section id="safety" className="border-b border-[var(--editorial-border)]">
-          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-16 lg:py-24">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-              <div className="lg:col-span-5 space-y-4">
+          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-12 lg:py-16">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+              <div className="lg:col-span-5 space-y-3">
                 <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
-                  04 / Trust &amp; Boundaries
+                  05 / Safety &amp; Privacy
                 </div>
-                <h2 className="font-swiss font-semibold text-[clamp(1.85rem,3.3vw,2.75rem)] leading-[1.08] tracking-[-0.03em]">
-                  Designed around{' '}
+                <h2 className="font-swiss font-semibold text-[clamp(1.8rem,3.2vw,2.65rem)] leading-[1.08] tracking-[-0.03em]">
+                  Respectful conversations{' '}
                   <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
-                    consent and control.
+                    require clear control.
                   </span>
                 </h2>
-                <p className="text-[15px] leading-[1.68] text-[var(--editorial-ink-muted)]">
-                  Meeting someone new online works only when boundaries are clear, simple to reach,
-                  and never buried inside nested menus.
+                <p className="text-[15px] leading-[1.65] text-[var(--editorial-ink-muted)]">
+                  Meeting someone new online only works when boundaries are obvious and always
+                  within reach.
                 </p>
               </div>
 
               <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 border-t sm:border-t-0 border-[var(--editorial-border)]">
                 {[
                   {
-                    title: 'Mutual match confirmation',
-                    body: 'Every live match shows who you are pairing with and your shared topic. Conversation opens only after both participants confirm.',
+                    title: 'Both people confirm first',
+                    body: 'Every live match shows who you are pairing with and your topic. A room opens only when both sides choose to join.',
                   },
                   {
-                    title: 'Pre-call device verification',
-                    body: 'Audio and video previews run locally before you enter a queue, letting you check microphone input and camera framing on your terms.',
+                    title: 'Check your mic and camera early',
+                    body: 'Audio and video previews run on your device before you join the queue, so there are never sudden camera surprises.',
                   },
                   {
-                    title: 'Immediate skip, report & block',
-                    body: 'You can end a session, advance to another person, block future matches with a user, or submit a safety report straight from any conversation.',
+                    title: 'Leave, block, or report immediately',
+                    body: 'If a conversation isn’t right, you can end it, move on to someone else, block future matches, or send a report in one step.',
                   },
                   {
-                    title: 'Configurable discovery privacy',
-                    body: 'Control whether your profile appears in random matching or shows online status anytime directly inside Account Settings.',
+                    title: 'Decide how you are found',
+                    body: 'Turn random matching discovery or online status visibility on or off anytime inside your Settings.',
                   },
                 ].map((item, idx) => (
                   <div
                     key={item.title}
-                    className={`py-6 sm:px-6 border-b border-[var(--editorial-border)] ${
+                    className={`py-5 sm:px-6 border-b border-[var(--editorial-border)] ${
                       idx % 2 === 1 ? 'sm:border-l' : ''
                     } ${idx < 2 ? 'sm:border-t' : ''}`}
                   >
                     <span className="text-[11px] font-swiss uppercase tracking-[0.12em] text-[var(--editorial-cobalt)]">
                       0{idx + 1}
                     </span>
-                    <h3 className="mt-2 font-swiss font-semibold text-base text-[var(--editorial-ink)]">
+                    <h3 className="mt-1.5 font-swiss font-semibold text-base text-[var(--editorial-ink)]">
                       {item.title}
                     </h3>
-                    <p className="mt-2 text-sm leading-relaxed text-[var(--editorial-ink-muted)]">
+                    <p className="mt-1.5 text-sm leading-relaxed text-[var(--editorial-ink-muted)]">
                       {item.body}
                     </p>
                   </div>
@@ -569,15 +837,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 6. Strong Closing CTA */}
+        {/* 7. Strong Closing CTA */}
         <section className="border-b border-[var(--editorial-border)]">
-          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-20 lg:py-28">
+          <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-14 lg:py-20">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
-              <div className="lg:col-span-8 space-y-4">
+              <div className="lg:col-span-8 space-y-3">
                 <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
-                  05 / Begin
+                  06 / Begin
                 </div>
-                <h2 className="font-swiss font-semibold text-[clamp(2.4rem,5vw,4.5rem)] leading-[1] tracking-[-0.035em] text-[var(--editorial-ink)]">
+                <h2 className="font-swiss font-semibold text-[clamp(2.35rem,4.9vw,4.35rem)] leading-[1] tracking-[-0.035em] text-[var(--editorial-ink)]">
                   Less scrolling.{' '}
                   <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)] block sm:inline">
                     More connecting.
@@ -589,10 +857,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   onClick={onStartConnecting}
-                  className="px-7 h-12 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss font-medium text-sm tracking-[-0.01em] inline-flex items-center gap-2.5 cursor-pointer"
+                  className="group px-7 h-12 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss font-medium text-sm tracking-[-0.01em] inline-flex items-center gap-2.5 cursor-pointer active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--editorial-cobalt)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--editorial-bg)]"
                 >
                   Find your people
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                 </button>
                 <button
                   type="button"
@@ -608,13 +876,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </main>
 
       {/* Minimal Footer */}
-      <footer className="bg-[var(--editorial-bg)] py-8">
+      <footer className="bg-[var(--editorial-bg)] py-6">
         <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[var(--editorial-ink-subtle)]">
           <div className="flex items-center gap-3">
-            <span className="w-2 h-2 bg-[var(--editorial-cobalt)] inline-block" />
-            <span className="font-swiss font-semibold text-[var(--editorial-ink)]">Studable</span>
+            <StudableLogo size="sm" />
             <span>·</span>
-            <span>Real-time conversation platform for students and professionals</span>
+            <span>Less scrolling. More connecting.</span>
           </div>
 
           <div className="flex items-center gap-5">
@@ -629,6 +896,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             )}
             <a href="#how-it-works" className="hover:text-[var(--editorial-ink)]">
               How it works
+            </a>
+            <a href="#inside-studable" className="hover:text-[var(--editorial-ink)]">
+              Product
             </a>
             <a href="#safety" className="hover:text-[var(--editorial-ink)]">
               Safety

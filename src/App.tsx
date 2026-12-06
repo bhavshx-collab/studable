@@ -10,8 +10,9 @@
  * - Conversations & messages are keyed by their real PostgreSQL conversation UUID.
  */
 
-import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { lazy, Suspense, useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { AppShell, AppRoute } from './components/layout/AppShell';
+import { StudableLogo } from './components/brand/StudableLogo';
 import {
   AppNotification,
   AudiencePreference,
@@ -22,24 +23,48 @@ import {
   UserProfile,
 } from './types/domain';
 import { LandingPage } from './pages/LandingPage';
-import { AuthOnboardingPage } from './pages/AuthOnboardingPage';
-import { DashboardPage, DashboardRightPanel } from './pages/DashboardPage';
-import { DiscoverPage } from './pages/DiscoverPage';
-import {
-  AutoSearchRequest,
-  ConnectLobbyPage,
-  LobbyMatchPrefs,
-} from './pages/ConnectLobbyPage';
-import { ActiveCallInfo, VideoCallPage } from './pages/VideoCallPage';
-import { ChatPage } from './pages/ChatPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { ConnectionsPage } from './pages/ConnectionsPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import type { AutoSearchRequest, LobbyMatchPrefs } from './pages/ConnectLobbyPage';
+import type { ActiveCallInfo } from './pages/VideoCallPage';
 import { StateView } from './components/ui/StateView';
 import { BrowserRouter, useRouter } from './router/Router';
 import { AdminGuard } from './router/AdminGuard';
+
+const AuthOnboardingPage = lazy(() =>
+  import('./pages/AuthOnboardingPage').then((m) => ({ default: m.AuthOnboardingPage }))
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const DashboardRightPanel = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardRightPanel }))
+);
+const DiscoverPage = lazy(() =>
+  import('./pages/DiscoverPage').then((m) => ({ default: m.DiscoverPage }))
+);
+const ConnectLobbyPage = lazy(() =>
+  import('./pages/ConnectLobbyPage').then((m) => ({ default: m.ConnectLobbyPage }))
+);
+const VideoCallPage = lazy(() =>
+  import('./pages/VideoCallPage').then((m) => ({ default: m.VideoCallPage }))
+);
+const ChatPage = lazy(() =>
+  import('./pages/ChatPage').then((m) => ({ default: m.ChatPage }))
+);
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
+const ConnectionsPage = lazy(() =>
+  import('./pages/ConnectionsPage').then((m) => ({ default: m.ConnectionsPage }))
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('./pages/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage }))
+);
 import {
   AuthError,
   getAccessToken,
@@ -151,9 +176,12 @@ function mergeMessageHistory(
 
 function AuthLoadingScreen() {
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col justify-center items-center gap-3.5 text-[var(--text-primary)]">
-      <div className="h-7 w-7 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
-      <p className="text-sm text-[var(--text-secondary)]">Verifying session…</p>
+    <div className="min-h-screen bg-[var(--editorial-bg)] flex flex-col justify-center items-center gap-4 text-[var(--editorial-ink)] font-inter">
+      <StudableLogo variant="symbol" size="md" />
+      <div className="flex items-center gap-2.5 text-xs font-swiss text-[var(--editorial-ink-muted)]">
+        <span className="h-3.5 w-3.5 rounded-full border-2 border-[var(--editorial-cobalt)] border-t-transparent animate-spin" />
+        <span>Verifying session…</span>
+      </div>
     </div>
   );
 }
@@ -1003,16 +1031,19 @@ function AppRoutes() {
         unreadNotifications={unreadNotificationCount}
         rightPanel={
           currentRouteName === 'dashboard' ? (
-            <DashboardRightPanel
-              suggestedPeers={[]}
-              onViewProfile={viewPeerProfile}
-            />
+            <Suspense fallback={null}>
+              <DashboardRightPanel
+                suggestedPeers={[]}
+                onViewProfile={viewPeerProfile}
+              />
+            </Suspense>
           ) : undefined
         }
       >
         {actionBanner && (
           <div
-            className={`mb-4 rounded-xl border px-4 py-2.5 text-sm flex items-center justify-between gap-3 ${
+            role="status"
+            className={`mb-5 border px-4 py-2.5 text-xs font-swiss flex items-center justify-between gap-3 ${
               actionBanner.kind === 'error'
                 ? 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger)]'
                 : 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success)]'
@@ -1022,12 +1053,20 @@ function AppRoutes() {
             <button
               type="button"
               onClick={() => setActionBanner(null)}
-              className="text-xs opacity-75 hover:opacity-100 cursor-pointer"
+              className="opacity-75 hover:opacity-100 cursor-pointer"
             >
               Dismiss
             </button>
           </div>
         )}
+
+        <Suspense
+          fallback={
+            <div className="py-12 text-center text-xs font-swiss text-[var(--editorial-ink-muted)]">
+              Loading...
+            </div>
+          }
+        >
 
         {currentRouteName === 'dashboard' && (
           <DashboardPage
@@ -1133,51 +1172,82 @@ function AppRoutes() {
           />
         )}
 
-        {currentRouteName === 'messages' &&
-          (activeChatPeer && activeConversationId ? (
-            <ChatPage
-              peer={activeChatPeer}
-              topic={activeChatTopic}
-              conversationId={activeConversationId}
-              currentUserId={currentUser.id}
-              initialMessages={activeMessages}
-              isConnected={isChatPeerConnected}
-              isConnectionPending={isChatPeerPending}
-              isTyping={Boolean(typingByConversation[activeConversationId])}
-              conversationEnded={Boolean(endedConversations[activeConversationId])}
-              onSendMessage={handleSendMessage}
-              onRetryMessage={(failedMsg) =>
-                handleSendMessage(
-                  activeChatPeer.id,
-                  failedMsg.content,
-                  failedMsg.clientMessageId || failedMsg.id
-                )
+        {currentRouteName === 'messages' && (
+          <ChatPage
+            peer={activeChatPeer}
+            topic={activeChatTopic}
+            conversationId={activeConversationId}
+            currentUserId={currentUser.id}
+            initialMessages={activeMessages}
+            connections={connections}
+            isConnected={isChatPeerConnected}
+            isConnectionPending={isChatPeerPending}
+            isTyping={
+              activeConversationId
+                ? Boolean(typingByConversation[activeConversationId])
+                : false
+            }
+            conversationEnded={
+              activeConversationId
+                ? Boolean(endedConversations[activeConversationId])
+                : false
+            }
+            onSendMessage={handleSendMessage}
+            onRetryMessage={(failedMsg) => {
+              if (!activeChatPeer) return;
+              handleSendMessage(
+                activeChatPeer.id,
+                failedMsg.content,
+                failedMsg.clientMessageId || failedMsg.id
+              );
+            }}
+            onLoadOlderMessages={async (convId, beforeMessageId) => {
+              const older = await getConversationMessagesApi(convId, 50, beforeMessageId);
+              if (older.length > 0) {
+                setMessagesByConversation((prev) => {
+                  const current = prev[convId] ?? [];
+                  const seen = new Set(current.map((m) => m.id));
+                  const uniqueOlder = older.filter((m) => !seen.has(m.id));
+                  return {
+                    ...prev,
+                    [convId]: [...uniqueOlder, ...current],
+                  };
+                });
               }
-              onTypingChange={handleTypingChange}
-              onRequestConnection={() =>
-                handleRequestConnection(activeChatPeer, activeChatTopic)
+              return older.length;
+            }}
+            onTypingChange={handleTypingChange}
+            onSelectConversation={async (peer, topic, convId, isEnded) => {
+              setActiveConversationId(convId);
+              activeConversationIdRef.current = convId;
+              setActiveChatPeer(peer);
+              setActiveChatTopic(topic);
+              if (isEnded !== undefined) {
+                setEndedConversations((prev) => ({ ...prev, [convId]: isEnded }));
               }
-              onBlockUser={handleBlockUser}
-              onReportUser={handleReportUser}
-              onViewPeerProfile={viewPeerProfile}
-              onSkipToLobby={handleSkipToLobby}
-              onEndConversation={() => {
-                const convId = activeConversationId;
-                if (convId) {
-                  setEndedConversations((prev) => ({ ...prev, [convId]: true }));
-                  endConversationApi(convId).catch(() => {});
-                }
-              }}
-            />
-          ) : (
-            <StateView
-              kind="empty"
-              title="No active conversation"
-              description="Enter the connection lobby to match with someone and start a 1-on-1 text chat."
-              actionLabel="Go to Connect Lobby"
-              onAction={() => navigate('/connect')}
-            />
-          ))}
+              await syncConversationMessages(convId);
+              messagingWs.markRead(convId);
+            }}
+            onOpenConnectionChat={handleOpenConnectionChat}
+            onRequestConnection={() => {
+              if (activeChatPeer) {
+                handleRequestConnection(activeChatPeer, activeChatTopic);
+              }
+            }}
+            onBlockUser={handleBlockUser}
+            onReportUser={handleReportUser}
+            onViewPeerProfile={viewPeerProfile}
+            onSkipToLobby={handleSkipToLobby}
+            onGoToDiscover={() => navigate('/discover')}
+            onEndConversation={() => {
+              const convId = activeConversationId;
+              if (convId) {
+                setEndedConversations((prev) => ({ ...prev, [convId]: true }));
+                endConversationApi(convId).catch(() => {});
+              }
+            }}
+          />
+        )}
 
         {currentRouteName === 'connections' && (
           <ConnectionsPage
@@ -1204,8 +1274,28 @@ function AppRoutes() {
             isOwnProfile={!inspectedPeer || inspectedPeer.id === currentUser.id}
             isConnected={isViewedPeerConnected}
             isPending={isViewedPeerPending}
+            isPendingIncoming={viewedPeerConn?.status === 'pending_incoming'}
+            pendingConnectionId={viewedPeerConn?.id}
+            showOnlineStatus={accountSettings.showOnlineStatus}
             onEditProfile={() => navigate('/settings')}
+            onOpenSettings={() => navigate('/settings')}
+            onSaveProfile={async (updatedProfile) => {
+              const { profile, settings } = await updateProfileApi({
+                display_name: updatedProfile.displayName,
+                category: updatedProfile.category,
+                headline: updatedProfile.headline,
+                bio: updatedProfile.bio,
+                avatar_url: updatedProfile.avatarUrl,
+                skills: updatedProfile.skills,
+                interests: updatedProfile.interests,
+                languages: updatedProfile.languages,
+              });
+              setCurrentUser(profile);
+              currentUserRef.current = profile;
+              setAccountSettings(settings);
+            }}
             onConnect={() => handleRequestConnection(viewedProfile)}
+            onAcceptConnection={handleAcceptConnection}
             onBlock={handleBlockUser}
             onReport={(peer, reason) => handleReportUser(peer, reason)}
             onMessage={async () => {
@@ -1254,6 +1344,7 @@ function AppRoutes() {
             onLogout={handleLogout}
           />
         )}
+        </Suspense>
       </AppShell>
     );
   }
@@ -1275,7 +1366,9 @@ function AppRoutes() {
 export function App() {
   return (
     <BrowserRouter>
-      <AppRoutes />
+      <Suspense fallback={<AuthLoadingScreen />}>
+        <AppRoutes />
+      </Suspense>
     </BrowserRouter>
   );
 }

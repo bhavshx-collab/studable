@@ -16,9 +16,9 @@ export const Card: React.FC<CardProps> = ({
   return (
     <div
       onClick={onClick}
-      className={`rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-xs)] ${
+      className={`bg-[var(--editorial-bg)] border border-[var(--editorial-border)] ${
         interactive
-          ? 'cursor-pointer transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]'
+          ? 'cursor-pointer transition-colors hover:border-[var(--editorial-border-strong)] hover:bg-[var(--editorial-surface)]'
           : ''
       } ${className}`}
     >

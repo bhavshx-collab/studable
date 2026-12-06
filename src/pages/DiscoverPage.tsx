@@ -1,18 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2,
+  ArrowRight,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   MessageSquare,
   Radio,
+  RefreshCw,
   Search,
   UserPlus,
   X,
 } from 'lucide-react';
 import { Avatar } from '../components/ui/Avatar';
-import { Button } from '../components/ui/Button';
-import { StateView } from '../components/ui/StateView';
 import { INTEREST_OPTIONS } from '../constants/appContent';
 import {
   DiscoverAudienceFilter,
@@ -24,6 +24,7 @@ import type {
   DiscoverConnectionState,
   DiscoverUserProfile,
   DiscoverUsersResult,
+  PresenceStatus,
   UserProfile,
 } from '../types/domain';
 
@@ -40,6 +41,32 @@ interface DiscoverPageProps {
 
 const PAGE_LIMIT = 12;
 
+const CATEGORY_OPTIONS = ['Student', 'Working Professional', 'Entrepreneur', 'Mentor'] as const;
+
+function getPresenceMeta(status?: PresenceStatus): {
+  label: string;
+  isOnline: boolean;
+  dotClass: string;
+} {
+  switch (status) {
+    case 'AVAILABLE':
+      return { label: 'Open to talk', isOnline: true, dotClass: 'bg-emerald-500' };
+    case 'ONLINE':
+      return { label: 'Online', isOnline: true, dotClass: 'bg-emerald-500' };
+    case 'MATCHING':
+    case 'IN_CONVERSATION':
+      return { label: 'In session', isOnline: true, dotClass: 'bg-amber-500' };
+    case 'BUSY':
+      return { label: 'Busy', isOnline: true, dotClass: 'bg-amber-500' };
+    default:
+      return {
+        label: 'Offline',
+        isOnline: false,
+        dotClass: 'bg-[var(--editorial-ink-subtle)]/50',
+      };
+  }
+}
+
 export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   connections,
   blockedUserIds,
@@ -53,8 +80,10 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [audience, setAudience] = useState<DiscoverAudienceFilter>('all');
+  const [category, setCategory] = useState<string>('');
   const [availability, setAvailability] = useState<DiscoverAvailabilityFilter>('all');
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
+  const [showAllTopics, setShowAllTopics] = useState(false);
   const [page, setPage] = useState(1);
 
   const [result, setResult] = useState<DiscoverUsersResult>({
@@ -74,7 +103,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     const timer = setTimeout(() => {
       setDebouncedQuery(searchInput.trim());
       setPage(1);
-    }, 280);
+    }, 260);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
@@ -87,6 +116,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           {
             q: debouncedQuery || undefined,
             audience,
+            category: category || undefined,
             availability,
             interests: selectedInterests,
             page,
@@ -106,12 +136,12 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         }
       }
     },
-    [audience, availability, debouncedQuery, page, selectedInterests]
+    [audience, availability, category, debouncedQuery, page, selectedInterests]
   );
 
   useEffect(() => {
     const controller = new AbortController();
-    loadUsers(controller.signal);
+    void loadUsers(controller.signal);
     return () => controller.abort();
   }, [loadUsers]);
 
@@ -139,6 +169,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     setSearchInput('');
     setDebouncedQuery('');
     setAudience('all');
+    setCategory('');
     setAvailability('all');
     setSelectedInterests([]);
     setPage(1);
@@ -147,6 +178,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   const hasActiveFilters =
     Boolean(debouncedQuery) ||
     audience !== 'all' ||
+    Boolean(category) ||
     availability !== 'all' ||
     selectedInterests.length > 0;
 
@@ -169,31 +201,36 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
     if (status === 'accepted') {
       return (
-        <Button
-          size="sm"
-          variant="secondary"
-          loading={busy}
-          leftIcon={<MessageSquare className="w-3.5 h-3.5" />}
-          onClick={async () => {
-            setPendingActionUserId(user.id);
-            try {
-              await onOpenChat(user);
-            } finally {
-              setPendingActionUserId(null);
-            }
-          }}
-        >
-          Message
-        </Button>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-[11px] font-swiss font-medium text-emerald-700 dark:text-emerald-400">
+            <Check className="w-3 h-3" />
+            Connected
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setPendingActionUserId(user.id);
+              try {
+                await onOpenChat(user);
+              } finally {
+                setPendingActionUserId(null);
+              }
+            }}
+            className="px-3 h-8 bg-[var(--editorial-ink)] hover:opacity-90 text-[var(--editorial-bg)] font-swiss text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <MessageSquare className="w-3 h-3" />
+            {busy ? 'Opening...' : 'Message'}
+          </button>
+        </div>
       );
     }
 
     if (status === 'pending_incoming' && connectionId) {
       return (
-        <Button
-          size="sm"
-          loading={busy}
-          leftIcon={<CheckCircle2 className="w-3.5 h-3.5" />}
+        <button
+          type="button"
+          disabled={busy}
           onClick={async () => {
             setPendingActionUserId(user.id);
             try {
@@ -202,25 +239,27 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               setPendingActionUserId(null);
             }
           }}
+          className="px-3.5 h-8 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
         >
-          Accept
-        </Button>
+          <Check className="w-3.5 h-3.5" />
+          {busy ? 'Accepting...' : 'Accept Request'}
+        </button>
       );
     }
 
     if (status === 'pending_outgoing') {
       return (
-        <Button size="sm" variant="ghost" disabled leftIcon={<Clock className="w-3.5 h-3.5" />}>
-          Requested
-        </Button>
+        <span className="inline-flex items-center gap-1.5 px-3 h-8 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-[11px] font-swiss font-medium text-[var(--editorial-ink-muted)]">
+          <Clock className="w-3 h-3" />
+          Request Sent
+        </span>
       );
     }
 
     return (
-      <Button
-        size="sm"
-        loading={busy}
-        leftIcon={<UserPlus className="w-3.5 h-3.5" />}
+      <button
+        type="button"
+        disabled={busy}
         onClick={async () => {
           setPendingActionUserId(user.id);
           try {
@@ -229,281 +268,479 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             setPendingActionUserId(null);
           }
         }}
+        className="px-3.5 h-8 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
       >
-        Connect
-      </Button>
+        <UserPlus className="w-3.5 h-3.5" />
+        {busy ? 'Sending...' : 'Request Connection'}
+      </button>
     );
   };
 
+  const displayedTopics = showAllTopics ? INTEREST_OPTIONS : INTEREST_OPTIONS.slice(0, 7);
+
+  const startIndex = result.total === 0 ? 0 : (result.page - 1) * result.limit + 1;
+  const endIndex = Math.min(result.page * result.limit, result.total);
+
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
-        <div>
-          <p className="text-xs font-medium text-[var(--text-muted)]">Directory</p>
-          <h1 className="text-2xl font-bold text-[var(--text-primary)] mt-1">
-            Discover peers
+    <div className="space-y-7 font-inter">
+      {/* Editorial Header */}
+      <header className="border-b border-[var(--editorial-border)] pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-subtle)]">
+            Directory · Community
+          </p>
+          <h1 className="font-swiss font-semibold text-3xl sm:text-4xl tracking-[-0.03em] text-[var(--editorial-ink)] leading-[1.06]">
+            Find your{' '}
+            <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
+              people.
+            </span>
           </h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Search verified students, founders, engineers, and mentors by skills or shared interests.
+          <p className="text-sm text-[var(--editorial-ink-muted)] max-w-xl">
+            Browse students, practitioners, founders, and mentors by background, skills, and shared
+            interests.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 self-start sm:self-auto">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)]">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span className="font-semibold text-[var(--text-primary)] tabular-nums">
-              {liveOnlineCount ?? '—'}
-            </span>
-            live
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            leftIcon={<Radio className="w-3.5 h-3.5" />}
-            onClick={onOpenConnectLobby}
-          >
-            Connect Live
-          </Button>
-        </div>
-      </div>
-
-      {/* Unified Filter Bar */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 space-y-3">
-        <div className="flex flex-col md:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search name, role, skill, or topic..."
-              className="w-full h-9 pl-9 pr-8 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <div className="inline-flex items-center gap-2 px-3 h-9 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-xs font-swiss text-[var(--editorial-ink-muted)]">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                liveOnlineCount !== null ? 'bg-emerald-500' : 'bg-[var(--editorial-ink-subtle)]'
+              }`}
             />
-            {searchInput && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setSearchInput('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+            {liveOnlineCount !== null ? (
+              <span>
+                <strong className="text-[var(--editorial-ink)] tabular-nums">
+                  {liveOnlineCount}
+                </strong>{' '}
+                online
+              </span>
+            ) : (
+              <span>Syncing</span>
             )}
           </div>
 
-          {/* Audience Segmented Control */}
-          <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-0.5 shrink-0">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'students', label: 'Students' },
-                { id: 'professionals', label: 'Professionals' },
-              ] as { id: DiscoverAudienceFilter; label: string }[]
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  setAudience(opt.id);
-                  setPage(1);
-                }}
-                className={`px-3 h-8 rounded-md text-xs font-medium cursor-pointer ${
-                  audience === opt.id
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <select
-            aria-label="Availability filter"
-            value={availability}
-            onChange={(e) => {
-              setAvailability(e.target.value as DiscoverAvailabilityFilter);
-              setPage(1);
-            }}
-            className="h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+          <button
+            type="button"
+            onClick={onOpenConnectLobby}
+            className="px-3.5 h-9 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)] hover:text-[var(--editorial-cobalt)] text-xs font-swiss font-medium text-[var(--editorial-ink)] inline-flex items-center gap-2 cursor-pointer"
           >
-            <option value="all">Any availability</option>
-            <option value="online">Online now</option>
-            <option value="available">Available to connect</option>
-          </select>
+            <Radio className="w-3.5 h-3.5" />
+            Connect Live
+          </button>
+        </div>
+      </header>
+
+      {/* Prominent Search & Compact Editorial Filter Bar */}
+      <section aria-label="Search and filter members" className="space-y-3">
+        {/* Search Input */}
+        <div className="relative border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] focus-within:border-[var(--editorial-cobalt)] transition-colors">
+          <Search
+            className="w-4 h-4 text-[var(--editorial-ink-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            aria-label="Search members by name, role, skill, or interest"
+            placeholder="Search by name, skill (e.g. Python, Figma), role, or interest..."
+            className="w-full h-11 pl-10 pr-10 bg-transparent text-sm text-[var(--editorial-ink)] placeholder:text-[var(--editorial-ink-subtle)] focus:outline-none"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              aria-label="Clear search query"
+              onClick={() => setSearchInput('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[var(--editorial-ink-subtle)] hover:text-[var(--editorial-ink)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
-        {/* Interests strip */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-[var(--border-subtle)]">
+        {/* Compact Filter Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* User Type Segmented Strip */}
+            <div
+              role="group"
+              aria-label="Filter by member group"
+              className="inline-flex border border-[var(--editorial-border)] bg-[var(--editorial-surface)]"
+            >
+              {(
+                [
+                  { id: 'all', label: 'Everyone' },
+                  { id: 'students', label: 'Students' },
+                  { id: 'professionals', label: 'Professionals' },
+                ] as { id: DiscoverAudienceFilter; label: string }[]
+              ).map((opt) => {
+                const active = audience === opt.id && !category;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setAudience(opt.id);
+                      setCategory('');
+                      setPage(1);
+                    }}
+                    className={`px-3 h-8 text-xs font-swiss font-medium cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)]'
+                        : 'text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Specific Category Select */}
+            <select
+              aria-label="Filter by exact background"
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                if (e.target.value) setAudience('all');
+                setPage(1);
+              }}
+              className="h-8 px-2.5 border border-[var(--editorial-border)] bg-[var(--editorial-bg)] text-xs font-swiss font-medium text-[var(--editorial-ink)] focus:outline-none focus:border-[var(--editorial-cobalt)] cursor-pointer"
+            >
+              <option value="">All backgrounds</option>
+              {CATEGORY_OPTIONS.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+
+            {/* Availability Select */}
+            <select
+              aria-label="Filter by availability"
+              value={availability}
+              onChange={(e) => {
+                setAvailability(e.target.value as DiscoverAvailabilityFilter);
+                setPage(1);
+              }}
+              className="h-8 px-2.5 border border-[var(--editorial-border)] bg-[var(--editorial-bg)] text-xs font-swiss font-medium text-[var(--editorial-ink)] focus:outline-none focus:border-[var(--editorial-cobalt)] cursor-pointer"
+            >
+              <option value="all">Any availability</option>
+              <option value="online">Online now</option>
+              <option value="available">Open to connect</option>
+            </select>
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="text-xs font-swiss font-medium text-[var(--editorial-cobalt)] hover:underline cursor-pointer"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+
+        {/* Interests Strip */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--editorial-border)]">
+          <span className="text-[11px] font-swiss uppercase tracking-[0.1em] text-[var(--editorial-ink-subtle)] mr-1">
+            Interests:
+          </span>
           <button
             type="button"
             onClick={() => {
               setSelectedInterests([]);
               setPage(1);
             }}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap border cursor-pointer ${
+            className={`px-2.5 py-1 text-xs font-swiss border cursor-pointer transition-colors ${
               selectedInterests.length === 0
-                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
-                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                ? 'border-[var(--editorial-ink)] bg-[var(--editorial-ink)] text-[var(--editorial-bg)] font-medium'
+                : 'border-[var(--editorial-border)] text-[var(--editorial-ink-muted)] hover:border-[var(--editorial-border-strong)] hover:text-[var(--editorial-ink)]'
             }`}
           >
-            All topics
+            All
           </button>
-          {INTEREST_OPTIONS.map((tag) => {
+          {displayedTopics.map((tag) => {
             const active = selectedInterests.includes(tag);
             return (
               <button
                 key={tag}
                 type="button"
                 onClick={() => toggleInterest(tag)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap border cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-swiss border cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
-                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'border-[var(--editorial-cobalt)] bg-[var(--editorial-cobalt)] text-white font-medium'
+                    : 'border-[var(--editorial-border)] text-[var(--editorial-ink-muted)] hover:border-[var(--editorial-border-strong)] hover:text-[var(--editorial-ink)]'
                 }`}
               >
                 {tag}
               </button>
             );
           })}
+          {INTEREST_OPTIONS.length > 7 && (
+            <button
+              type="button"
+              onClick={() => setShowAllTopics((prev) => !prev)}
+              className="px-2 py-1 text-[11px] font-swiss text-[var(--editorial-cobalt)] hover:underline cursor-pointer"
+            >
+              {showAllTopics ? 'Less' : `+${INTEREST_OPTIONS.length - 7} more`}
+            </button>
+          )}
         </div>
-      </div>
+      </section>
 
       {/* Results Area */}
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="border-t border-l border-[var(--editorial-border)] grid grid-cols-1 md:grid-cols-2">
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-44 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 animate-pulse space-y-3"
+              className="border-r border-b border-[var(--editorial-border)] p-6 space-y-4 animate-pulse"
             >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-[var(--bg-subtle)]" />
+              <div className="flex items-start gap-3.5">
+                <div className="w-12 h-12 rounded-full bg-[var(--editorial-surface)] shrink-0" />
                 <div className="space-y-2 flex-1">
-                  <div className="h-3.5 w-32 rounded bg-[var(--bg-subtle)]" />
-                  <div className="h-3 w-48 rounded bg-[var(--bg-subtle)]" />
+                  <div className="h-4 w-36 bg-[var(--editorial-surface)]" />
+                  <div className="h-3 w-52 bg-[var(--editorial-surface)]" />
                 </div>
               </div>
-              <div className="h-3 w-full rounded bg-[var(--bg-subtle)]" />
-              <div className="h-3 w-2/3 rounded bg-[var(--bg-subtle)]" />
+              <div className="h-3 w-full bg-[var(--editorial-surface)]" />
+              <div className="h-3 w-3/4 bg-[var(--editorial-surface)]" />
+              <div className="pt-3 border-t border-[var(--editorial-border)] flex justify-between">
+                <div className="h-7 w-24 bg-[var(--editorial-surface)]" />
+                <div className="h-7 w-32 bg-[var(--editorial-surface)]" />
+              </div>
             </div>
           ))}
         </div>
       ) : error ? (
-        <StateView
-          kind="error"
-          title="Could not load directory"
-          description={error}
-          actionLabel="Try again"
-          onAction={() => loadUsers()}
-        />
+        <div className="border border-[var(--editorial-border)] bg-[var(--editorial-surface)] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-swiss font-semibold text-base text-[var(--editorial-ink)]">
+              Could not load directory
+            </h2>
+            <p className="text-sm text-[var(--editorial-ink-muted)]">{error}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadUsers()}
+            className="px-4 h-9 bg-[var(--editorial-cobalt)] text-white font-swiss text-xs font-medium inline-flex items-center gap-2 cursor-pointer self-start sm:self-auto shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Try again
+          </button>
+        </div>
       ) : visibleItems.length === 0 ? (
-        <StateView
-          kind="no_users"
-          title={hasActiveFilters ? 'No peers match those filters' : 'No registered peers visible right now'}
-          description={
-            hasActiveFilters
-              ? 'Try widening your search keywords or clearing a topic filter.'
-              : 'Be the first to join Connect Live right now or check back as new members register.'
-          }
-          actionLabel={hasActiveFilters ? 'Reset filters' : 'Open Connect Live'}
-          onAction={hasActiveFilters ? resetFilters : onOpenConnectLobby}
-        />
-      ) : (
-        <>
-          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-            <span>
-              Showing <strong className="text-[var(--text-primary)] tabular-nums">{visibleItems.length}</strong> of{' '}
-              <strong className="text-[var(--text-primary)] tabular-nums">{result.total}</strong> members
-            </span>
+        <div className="border border-[var(--editorial-border)] bg-[var(--editorial-surface)] p-7 sm:p-10 space-y-5">
+          <div className="space-y-2 max-w-xl">
+            <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-cobalt)]">
+              {hasActiveFilters ? 'No matching profiles' : 'Quiet right now'}
+            </p>
+            <h2 className="font-swiss font-semibold text-xl sm:text-2xl text-[var(--editorial-ink)]">
+              {hasActiveFilters
+                ? 'No members match all of your current filters.'
+                : 'No registered members are visible at the moment.'}
+            </h2>
+            <p className="text-sm text-[var(--editorial-ink-muted)] leading-relaxed">
+              {hasActiveFilters
+                ? 'Try clearing an interest tag, switching availability back to Any availability, or searching with a broader term.'
+                : 'You can step into Connect Live to pair with someone available for a real-time conversation right now.'}
+            </p>
+          </div>
+
+          {hasActiveFilters && (
+            <ul className="text-xs text-[var(--editorial-ink-muted)] space-y-1 border-l-2 border-[var(--editorial-cobalt)] pl-3">
+              {debouncedQuery && (
+                <li>
+                  Search keyword: <strong className="text-[var(--editorial-ink)]">{debouncedQuery}</strong>
+                </li>
+              )}
+              {audience !== 'all' && (
+                <li>
+                  Group: <strong className="text-[var(--editorial-ink)]">{audience}</strong>
+                </li>
+              )}
+              {category && (
+                <li>
+                  Background: <strong className="text-[var(--editorial-ink)]">{category}</strong>
+                </li>
+              )}
+              {availability !== 'all' && (
+                <li>
+                  Availability: <strong className="text-[var(--editorial-ink)]">{availability}</strong>
+                </li>
+              )}
+              {selectedInterests.length > 0 && (
+                <li>
+                  Interests:{' '}
+                  <strong className="text-[var(--editorial-ink)]">
+                    {selectedInterests.join(', ')}
+                  </strong>
+                </li>
+              )}
+            </ul>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={resetFilters}
-                className="text-[var(--accent)] hover:underline cursor-pointer"
+                className="px-4 h-9 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-xs font-medium cursor-pointer"
               >
-                Reset filters
+                Reset all filters
               </button>
             )}
+            <button
+              type="button"
+              onClick={onOpenConnectLobby}
+              className="px-4 h-9 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)] text-[var(--editorial-ink)] font-swiss text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Radio className="w-3.5 h-3.5" />
+              Try Connect Live
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          <div className="flex items-center justify-between text-xs text-[var(--editorial-ink-subtle)]">
+            <span>
+              Showing{' '}
+              <strong className="text-[var(--editorial-ink)] font-swiss tabular-nums">
+                {startIndex}–{endIndex}
+              </strong>{' '}
+              of{' '}
+              <strong className="text-[var(--editorial-ink)] font-swiss tabular-nums">
+                {result.total}
+              </strong>{' '}
+              {result.total === 1 ? 'person' : 'people'}
+            </span>
+            <span className="font-swiss text-[11px] uppercase tracking-[0.08em]">
+              Click any skill to search
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Hairline Swiss Editorial Profile Grid */}
+          <div className="border-t border-l border-[var(--editorial-border)] grid grid-cols-1 md:grid-cols-2">
             {visibleItems.map((user) => {
-              const isOnline =
-                user.presenceStatus === 'ONLINE' ||
-                user.presenceStatus === 'AVAILABLE' ||
-                user.presenceStatus === 'MATCHING';
-              const combinedTags = [
-                ...(user.skills || []).slice(0, 3),
-                ...(user.interests || []).slice(0, 2),
-              ].slice(0, 4);
+              const presence = getPresenceMeta(user.presenceStatus);
+              const skills = (user.skills || []).slice(0, 3);
+              const interests = (user.interests || []).slice(0, 3);
 
               return (
                 <article
                   key={user.id}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 flex flex-col justify-between gap-4 hover:border-[var(--border-strong)] transition-colors"
+                  className="border-r border-b border-[var(--editorial-border)] bg-[var(--editorial-bg)] hover:bg-[var(--editorial-surface)]/50 transition-colors p-5 sm:p-6 flex flex-col justify-between gap-5"
                 >
-                  <div className="space-y-3">
+                  <div className="space-y-3.5">
+                    {/* Profile Header */}
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onViewProfile(user)}
+                        className="flex items-start gap-3.5 min-w-0 text-left group cursor-pointer"
+                      >
                         <Avatar
                           name={user.displayName}
                           src={user.avatarUrl}
-                          size="md"
-                          online={isOnline}
+                          size="lg"
+                          online={presence.isOnline}
                         />
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="font-swiss font-semibold text-base text-[var(--editorial-ink)] group-hover:text-[var(--editorial-cobalt)] transition-colors truncate">
                               {user.displayName}
-                            </h3>
-                            {user.isVerified && (
-                              <CheckCircle2
-                                className="w-3.5 h-3.5 text-[var(--accent)] shrink-0"
-                                aria-label="Verified member"
-                              />
-                            )}
+                            </h2>
+                            <span className="px-2 py-0.5 text-[11px] font-swiss border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-[var(--editorial-ink-muted)]">
+                              {user.category}
+                            </span>
                           </div>
-                          <p className="text-xs text-[var(--text-secondary)] truncate">
+                          <p className="text-xs sm:text-[13px] text-[var(--editorial-ink-muted)] mt-0.5 line-clamp-1">
                             {user.headline || user.category}
                           </p>
                         </div>
-                      </div>
+                      </button>
 
-                      <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0">
-                        {user.category}
+                      {/* Accurate Presence Pill */}
+                      <span
+                        title={`Availability: ${presence.label}`}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-swiss text-[var(--editorial-ink-subtle)] shrink-0 pt-0.5"
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${presence.dotClass}`} />
+                        {presence.label}
                       </span>
                     </div>
 
-                    {user.bio && (
-                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-2">
+                    {/* Bio */}
+                    {user.bio ? (
+                      <p className="text-xs sm:text-[13px] text-[var(--editorial-ink-muted)] leading-relaxed line-clamp-2">
                         {user.bio}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-[var(--editorial-ink-subtle)] italic">
+                        Open to thoughtful conversations on Studable.
                       </p>
                     )}
 
-                    {combinedTags.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {combinedTags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="px-2 py-0.5 rounded text-[11px] font-medium bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                          >
-                            {tag}
-                          </span>
-                        ))}
+                    {/* Shared Interests & Clickable Skills */}
+                    {(interests.length > 0 || skills.length > 0) && (
+                      <div className="space-y-2 pt-1">
+                        {interests.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {interests.map((interest) => {
+                              const isSelected = selectedInterests.includes(interest);
+                              return (
+                                <button
+                                  key={interest}
+                                  type="button"
+                                  onClick={() => toggleInterest(interest)}
+                                  className={`px-2 py-0.5 text-[11px] font-swiss border cursor-pointer transition-colors ${
+                                    isSelected
+                                      ? 'border-[var(--editorial-cobalt)] bg-[var(--editorial-cobalt)] text-white'
+                                      : 'border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-[var(--editorial-ink)] hover:border-[var(--editorial-cobalt)]'
+                                  }`}
+                                >
+                                  {interest}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {skills.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--editorial-ink-subtle)]">
+                            <span className="font-swiss uppercase tracking-[0.08em]">Skills:</span>
+                            {skills.map((skill, idx) => (
+                              <React.Fragment key={skill}>
+                                <button
+                                  type="button"
+                                  onClick={() => setSearchInput(skill)}
+                                  className="hover:text-[var(--editorial-cobalt)] hover:underline cursor-pointer"
+                                >
+                                  {skill}
+                                </button>
+                                {idx < skills.length - 1 && <span>·</span>}
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
 
-                  <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
+                  {/* Actions Row */}
+                  <div className="pt-3.5 border-t border-[var(--editorial-border)] flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
                       onClick={() => onViewProfile(user)}
+                      className="group inline-flex items-center gap-1.5 text-xs font-swiss font-medium text-[var(--editorial-ink)] hover:text-[var(--editorial-cobalt)] cursor-pointer"
                     >
                       View Profile
-                    </Button>
+                      <ArrowRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+                    </button>
+
                     {renderConnectionAction(user)}
                   </div>
                 </article>
@@ -511,34 +748,40 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             })}
           </div>
 
+          {/* Pagination */}
           {result.totalPages > 1 && (
-            <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
-              <span className="text-xs text-[var(--text-muted)] tabular-nums">
-                Page {result.page} of {result.totalPages}
+            <nav
+              aria-label="Directory pagination"
+              className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--editorial-border)]"
+            >
+              <span className="text-xs font-swiss text-[var(--editorial-ink-subtle)] tabular-nums">
+                Page <strong className="text-[var(--editorial-ink)]">{result.page}</strong> of{' '}
+                <strong className="text-[var(--editorial-ink)]">{result.totalPages}</strong>
               </span>
+
               <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
+                <button
+                  type="button"
                   disabled={!result.hasPrev}
-                  leftIcon={<ChevronLeft className="w-3.5 h-3.5" />}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="px-3 h-8 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)] text-xs font-swiss font-medium text-[var(--editorial-ink)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
+                  <ChevronLeft className="w-3.5 h-3.5" />
                   Previous
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
+                </button>
+                <button
+                  type="button"
                   disabled={!result.hasNext}
                   onClick={() => setPage((p) => p + 1)}
+                  className="px-3 h-8 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)] text-xs font-swiss font-medium text-[var(--editorial-ink)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Next
                   <ChevronRight className="w-3.5 h-3.5" />
-                </Button>
+                </button>
               </div>
-            </div>
+            </nav>
           )}
-        </>
+        </div>
       )}
     </div>
   );

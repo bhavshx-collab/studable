@@ -16,6 +16,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { StudableLogo } from '../components/brand/StudableLogo';
 import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -65,13 +66,13 @@ function stateLabel(state: WebRTCConnectionState): string {
     case 'waiting_for_peer':
       return 'Waiting for peer';
     case 'connecting':
-      return 'Connecting P2P';
+      return 'Connecting';
     case 'connected':
       return 'Connected';
     case 'reconnecting':
       return 'Reconnecting';
     case 'failed':
-      return 'Connection failed';
+      return 'Disconnected';
     case 'ended':
       return 'Call ended';
     default:
@@ -132,15 +133,14 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
   const [reportDetails, setReportDetails] = useState('');
   const seenMsgCountRef = useRef(messages.length);
 
-  // Start call automatically when component mounts / conversationId changes
   useEffect(() => {
+    setElapsedSec(0);
     void startCall();
     return () => {
       hangup();
     };
   }, [callInfo.conversationId, startCall, hangup]);
 
-  // Attach media streams cleanly
   useEffect(() => {
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = localStream;
@@ -156,14 +156,12 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
     }
   }, [callInfo.mode, remoteStream]);
 
-  // Duration counter while connected
   useEffect(() => {
     if (connectionState !== 'connected' || conversationEnded) return;
     const timer = setInterval(() => setElapsedSec((s) => s + 1), 1000);
     return () => clearInterval(timer);
   }, [connectionState, conversationEnded]);
 
-  // Unread counter when drawer closed
   useEffect(() => {
     if (chatOpen) {
       setUnreadChat(0);
@@ -200,46 +198,48 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
     onNextPerson();
   };
 
+  const statusToneDot =
+    connectionState === 'connected'
+      ? 'bg-emerald-400'
+      : connectionState === 'failed' || connectionState === 'ended'
+      ? 'bg-rose-400'
+      : 'bg-amber-400';
+
   return (
-    <div className="fixed inset-0 z-50 bg-[#0A0C12] text-slate-100 flex flex-col">
-      {/* Slim Top Bar */}
-      <header className="h-14 px-4 sm:px-6 border-b border-white/10 bg-[#0F121B]/95 flex items-center justify-between gap-3 shrink-0">
+    <div className="fixed inset-0 z-50 bg-[#141413] text-[#F5F2EA] flex flex-col font-inter">
+      {/* Slim Editorial Studio Bar */}
+      <header className="h-14 px-4 sm:px-6 border-b border-white/12 bg-[#141413] flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
+          <div className="hidden sm:flex items-center pr-3 border-r border-white/15">
+            <StudableLogo variant="symbol" size="sm" tone="dark" />
+          </div>
+
           <Avatar
             name={callInfo.peer.displayName}
             src={callInfo.peer.avatarUrl}
             size="sm"
             online={connectionState === 'connected'}
           />
+
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-white truncate">
+              <h2 className="font-swiss font-semibold text-sm text-[#F5F2EA] truncate">
                 {callInfo.peer.displayName}
               </h2>
-              <span className="hidden sm:inline px-2 py-0.5 rounded bg-white/10 text-[11px] text-slate-300 truncate max-w-[200px]">
+              <span className="hidden md:inline px-2 py-0.5 border border-white/15 bg-white/5 text-[11px] font-swiss text-[#C8C4BA] truncate max-w-[210px]">
                 {callInfo.topic}
               </span>
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-400">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  connectionState === 'connected'
-                    ? 'bg-emerald-400'
-                    : connectionState === 'failed' || connectionState === 'ended'
-                    ? 'bg-rose-400'
-                    : 'bg-amber-400'
-                }`}
-              />
+
+            <div className="flex items-center gap-2 text-[11px] text-[#A19D94]">
+              <span className={`w-1.5 h-1.5 rounded-full ${statusToneDot}`} />
               <span>{conversationEnded ? 'Session ended' : stateLabel(connectionState)}</span>
               <span>·</span>
               <span className="font-mono tabular-nums">{formatDuration(elapsedSec)}</span>
               {hasTurn && (
-                <>
-                  <span className="hidden md:inline">·</span>
-                  <span className="hidden md:inline-flex items-center gap-1 text-slate-400">
-                    <Shield className="w-3 h-3" /> TURN ready
-                  </span>
-                </>
+                <span className="hidden lg:inline-flex items-center gap-1 text-[#A19D94]">
+                  · <Shield className="w-3 h-3" /> Relay available
+                </span>
               )}
             </div>
           </div>
@@ -247,29 +247,30 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
 
         <div className="flex items-center gap-1.5 sm:gap-2">
           {isConnected ? (
-            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 h-8 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-xs font-medium">
+            <span className="inline-flex items-center gap-1 px-2.5 h-8 border border-emerald-400/35 bg-emerald-500/10 text-emerald-300 font-swiss text-xs font-medium">
               <UserCheck className="w-3.5 h-3.5" />
-              Connected
+              <span className="hidden sm:inline">Connected</span>
             </span>
           ) : isConnectionPending ? (
-            <span className="hidden sm:inline-flex items-center px-2.5 h-8 rounded-lg bg-white/5 text-slate-300 text-xs">
-              Request sent
+            <span className="inline-flex items-center px-2.5 h-8 border border-white/15 bg-white/5 text-[#C8C4BA] font-swiss text-xs">
+              Request Sent
             </span>
           ) : (
             <button
               type="button"
               onClick={() => onRequestConnection(callInfo.peer)}
-              className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-medium cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 h-8 border border-[#6F95FF] text-[#F5F2EA] hover:bg-[#244FC5] hover:border-[#244FC5] font-swiss text-xs font-medium cursor-pointer transition-colors"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Connect</span>
+              <span className="hidden sm:inline">Request Connection</span>
+              <span className="sm:hidden">Connect</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={handleNext}
-            className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 h-8 bg-[#244FC5] hover:bg-[#1C3FA3] text-white font-swiss text-xs font-medium cursor-pointer"
           >
             <SkipForward className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Next Person</span>
@@ -277,44 +278,57 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
 
           <button
             type="button"
-            title="Report peer"
-            aria-label="Report peer"
+            title="Report participant"
+            aria-label="Report participant"
             onClick={() => setReportOpen(true)}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            className="w-8 h-8 inline-flex items-center justify-center border border-white/15 text-[#A19D94] hover:text-white cursor-pointer"
           >
-            <Flag className="w-4 h-4" />
+            <Flag className="w-3.5 h-3.5" />
           </button>
 
           <button
             type="button"
-            title="Block peer"
-            aria-label="Block peer"
+            title="Block participant"
+            aria-label="Block participant"
             onClick={() => setBlockOpen(true)}
-            className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+            className="w-8 h-8 inline-flex items-center justify-center border border-white/15 text-[#A19D94] hover:text-rose-400 cursor-pointer"
           >
-            <Ban className="w-4 h-4" />
+            <Ban className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
 
-      {/* Main Call Stage + Optional Side Chat */}
+      {/* Main Call Stage + Collapsible Side Chat */}
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
         <div className="flex-1 relative flex items-center justify-center p-4 sm:p-6 min-w-0">
           {permissionError ? (
-            <div className="max-w-md rounded-xl border border-white/10 bg-[#141824] p-6 text-center space-y-3">
-              <p className="text-sm font-semibold text-white">Media permission error</p>
-              <p className="text-xs text-slate-300 leading-relaxed">{permissionError}</p>
-              <div className="flex justify-center gap-2 pt-1">
-                <Button size="sm" onClick={() => void startCall()}>
+            <div className="max-w-md border border-white/15 bg-[#1C1C1A] p-6 sm:p-7 space-y-4">
+              <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[#6F95FF]">
+                Device access required
+              </p>
+              <h3 className="font-swiss font-semibold text-lg text-[#F5F2EA]">
+                Could not start microphone or camera
+              </h3>
+              <p className="text-xs text-[#C8C4BA] leading-relaxed">{permissionError}</p>
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void startCall()}
+                  className="px-4 h-9 bg-[#244FC5] hover:bg-[#1C3FA3] text-white font-swiss text-xs font-medium cursor-pointer"
+                >
                   Retry Device Access
-                </Button>
-                <Button size="sm" variant="outline" onClick={handleEnd}>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEnd}
+                  className="px-4 h-9 border border-white/20 text-[#F5F2EA] font-swiss text-xs font-medium cursor-pointer"
+                >
                   Leave Call
-                </Button>
+                </button>
               </div>
             </div>
           ) : callInfo.mode === 'video_call' ? (
-            <div className="relative w-full h-full max-w-5xl rounded-xl overflow-hidden bg-[#10131C] border border-white/10 flex items-center justify-center">
+            <div className="relative w-full h-full max-w-5xl border border-white/12 bg-[#1A1A18] flex items-center justify-center overflow-hidden">
               <video
                 ref={remoteVideoRef}
                 autoPlay
@@ -322,24 +336,41 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
                 className={`w-full h-full object-cover ${remoteStream ? 'block' : 'hidden'}`}
               />
 
+              {connectionState === 'reconnecting' && remoteStream && (
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-[#141413]/90 border border-amber-400/40 text-amber-200 text-xs font-swiss">
+                  Reconnecting media stream...
+                </div>
+              )}
+
               {!remoteStream && (
-                <div className="text-center space-y-3 px-6">
+                <div className="text-center space-y-4 px-6 max-w-sm">
                   <Avatar name={callInfo.peer.displayName} src={callInfo.peer.avatarUrl} size="xl" />
-                  <div>
-                    <p className="text-sm font-semibold text-white">
+                  <div className="space-y-1">
+                    <p className="font-swiss font-semibold text-base text-[#F5F2EA]">
                       {callInfo.peer.displayName}
                     </p>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-xs text-[#A19D94]">
                       {conversationEnded
-                        ? 'The call has ended.'
+                        ? 'This session has ended.'
+                        : connectionState === 'failed'
+                        ? 'Peer connection interrupted.'
                         : `${stateLabel(connectionState)}...`}
                     </p>
                   </div>
+                  {connectionState === 'failed' && !conversationEnded && (
+                    <button
+                      type="button"
+                      onClick={() => void startCall()}
+                      className="px-4 h-8 bg-[#244FC5] text-white font-swiss text-xs font-medium cursor-pointer"
+                    >
+                      Reconnect
+                    </button>
+                  )}
                 </div>
               )}
 
               {/* Local Camera PiP */}
-              <div className="absolute bottom-4 right-4 w-32 sm:w-44 aspect-video rounded-lg overflow-hidden border border-white/20 bg-slate-950 shadow-xl">
+              <div className="absolute bottom-4 right-4 w-32 sm:w-44 aspect-video border border-white/25 bg-[#141413] overflow-hidden shadow-lg">
                 <video
                   ref={localVideoRef}
                   autoPlay
@@ -350,7 +381,7 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
                   }`}
                 />
                 {(!localStream || isCameraOff) && (
-                  <div className="w-full h-full flex items-center justify-center text-[11px] text-slate-400">
+                  <div className="w-full h-full flex items-center justify-center text-[11px] font-swiss text-[#A19D94]">
                     Camera off
                   </div>
                 )}
@@ -358,11 +389,12 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
             </div>
           ) : (
             /* Audio Call Stage */
-            <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#121622] p-8 text-center space-y-5">
+            <div className="w-full max-w-md border border-white/15 bg-[#1C1C1A] p-8 sm:p-10 text-center space-y-5">
               <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
               <div className="flex justify-center">
                 <div
-                  className={`p-1.5 rounded-full border ${
+                  className={`p-2 rounded-full border ${
                     connectionState === 'connected'
                       ? 'border-emerald-400/50'
                       : 'border-white/15'
@@ -376,72 +408,104 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
                   />
                 </div>
               </div>
-              <div className="space-y-1">
-                <h3 className="text-lg font-semibold text-white">
+
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-swiss uppercase tracking-[0.12em] text-[#6F95FF]">
+                  {callInfo.topic}
+                </p>
+                <h3 className="font-swiss font-semibold text-xl text-[#F5F2EA]">
                   {callInfo.peer.displayName}
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#C8C4BA]">
                   {callInfo.peer.headline || callInfo.peer.category}
                 </p>
-                <p className="text-xs font-mono text-slate-300 pt-2">
+                <p className="text-xs font-mono text-[#A19D94] pt-2">
                   {conversationEnded
                     ? 'Conversation ended'
                     : `${stateLabel(connectionState)} · ${formatDuration(elapsedSec)}`}
                 </p>
               </div>
+
+              {connectionState === 'failed' && !conversationEnded && (
+                <button
+                  type="button"
+                  onClick={() => void startCall()}
+                  className="px-4 h-9 bg-[#244FC5] text-white font-swiss text-xs font-medium cursor-pointer"
+                >
+                  Retry Connection
+                </button>
+              )}
             </div>
           )}
 
+          {/* Post-Conversation Summary Overlay */}
           {conversationEnded && (
-            <div className="absolute inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-              <div className="max-w-sm w-full rounded-xl border border-white/15 bg-[#141824] p-6 text-center space-y-4">
-                <h3 className="text-base font-semibold text-white">Session ended</h3>
-                <p className="text-xs text-slate-300">
-                  Your call with {callInfo.peer.displayName} has finished.
-                </p>
-                <div className="flex flex-wrap justify-center gap-2">
+            <div className="absolute inset-0 bg-[#141413]/85 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="max-w-md w-full border border-white/20 bg-[#1C1C1A] p-7 space-y-5">
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[#6F95FF]">
+                    Session finished
+                  </p>
+                  <h3 className="font-swiss font-semibold text-xl text-[#F5F2EA]">
+                    You talked with {callInfo.peer.displayName}
+                  </h3>
+                  <p className="text-xs text-[#C8C4BA]">
+                    Topic: {callInfo.topic} · Duration: {formatDuration(elapsedSec)}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5 pt-2 border-t border-white/12">
                   {!isConnected && !isConnectionPending && (
-                    <Button
-                      size="sm"
-                      variant="outline"
+                    <button
+                      type="button"
                       onClick={() => onRequestConnection(callInfo.peer)}
+                      className="px-4 h-9 border border-[#6F95FF] text-[#F5F2EA] hover:bg-[#244FC5] font-swiss text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      Connect
-                    </Button>
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Request Connection
+                    </button>
                   )}
-                  <Button size="sm" onClick={handleNext}>
+                  <button
+                    type="button"
+                    onClick={handleNext}
+                    className="px-4 h-9 bg-[#244FC5] hover:bg-[#1C3FA3] text-white font-swiss text-xs font-medium cursor-pointer"
+                  >
                     Next Person
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={handleEnd}>
-                    Exit to Lobby
-                  </Button>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleEnd}
+                    className="px-4 h-9 border border-white/20 text-[#C8C4BA] hover:text-white font-swiss text-xs font-medium cursor-pointer"
+                  >
+                    Back to Connect Live
+                  </button>
                 </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* Collapsible Live Text Chat Drawer */}
+        {/* Collapsible In-Call Text Drawer */}
         {chatOpen && (
-          <aside className="w-full sm:w-88 h-full bg-[var(--bg-surface)] text-[var(--text-primary)] border-l border-[var(--border-subtle)] flex flex-col shrink-0 absolute sm:relative inset-0 sm:inset-auto z-20">
-            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <span className="text-xs font-semibold text-[var(--text-primary)]">
-                In-call chat
+          <aside className="w-full sm:w-88 h-full bg-[var(--editorial-bg)] text-[var(--editorial-ink)] border-l border-[var(--editorial-border)] flex flex-col shrink-0 absolute sm:relative inset-0 sm:inset-auto z-20">
+            <div className="px-4 py-3 border-b border-[var(--editorial-border)] flex items-center justify-between">
+              <span className="font-swiss text-xs font-semibold text-[var(--editorial-ink)]">
+                In-call messages
               </span>
               <button
                 type="button"
-                aria-label="Close chat"
+                aria-label="Close in-call chat"
                 onClick={() => setChatOpen(false)}
-                className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="p-1 text-[var(--editorial-ink-subtle)] hover:text-[var(--editorial-ink)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[var(--bg-canvas)]/40">
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)] text-center py-8">
-                  Send a note or link while talking.
+                <p className="text-xs text-[var(--editorial-ink-subtle)] text-center py-8">
+                  Share links or quick notes while talking.
                 </p>
               ) : (
                 messages.map((m) => {
@@ -449,15 +513,15 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
                   return (
                     <div key={m.id} className={`flex flex-col ${self ? 'items-end' : 'items-start'}`}>
                       <div
-                        className={`max-w-[85%] px-3 py-2 text-xs rounded-xl ${
+                        className={`max-w-[85%] px-3 py-2 text-xs leading-relaxed ${
                           self
-                            ? 'bg-[var(--accent)] text-white'
-                            : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)]'
+                            ? 'bg-[var(--editorial-cobalt)] text-white'
+                            : 'bg-[var(--editorial-surface)] border border-[var(--editorial-border)] text-[var(--editorial-ink)]'
                         }`}
                       >
                         {m.content}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[var(--editorial-ink-subtle)]">
                         <span>{formatMessageTimestamp(m.createdAt)}</span>
                         {self && m.status === 'failed' && onRetryMessage && (
                           <button
@@ -474,7 +538,7 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
                 })
               )}
               {isTyping && (
-                <p className="text-[11px] text-[var(--text-muted)] italic">
+                <p className="text-[11px] text-[var(--editorial-ink-subtle)] italic">
                   {callInfo.peer.displayName} is typing...
                 </p>
               )}
@@ -483,7 +547,7 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
 
             <form
               onSubmit={handleSendChat}
-              className="p-3 border-t border-[var(--border-subtle)] flex items-center gap-2"
+              className="p-3 border-t border-[var(--editorial-border)] flex items-center gap-2"
             >
               <input
                 type="text"
@@ -492,26 +556,31 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
                   setDraft(e.target.value);
                   onTypingChange?.(e.target.value.trim().length > 0);
                 }}
-                placeholder="Send message..."
-                className="flex-1 h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                placeholder="Write a note..."
+                className="flex-1 h-9 px-3 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] text-xs text-[var(--editorial-ink)] focus:outline-none focus:border-[var(--editorial-cobalt)]"
               />
-              <Button type="submit" size="sm" disabled={!draft.trim()}>
+              <button
+                type="submit"
+                disabled={!draft.trim()}
+                aria-label="Send message"
+                className="w-9 h-9 bg-[var(--editorial-cobalt)] text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-45"
+              >
                 <Send className="w-3.5 h-3.5" />
-              </Button>
+              </button>
             </form>
           </aside>
         )}
       </div>
 
-      {/* Bottom Control Dock */}
-      <footer className="h-18 px-4 border-t border-white/10 bg-[#0F121B]/95 flex items-center justify-center gap-2.5 shrink-0">
+      {/* Bottom Studio Controls */}
+      <footer className="h-17 px-4 border-t border-white/12 bg-[#141413] flex items-center justify-center gap-2.5 shrink-0">
         <button
           type="button"
           onClick={toggleMute}
-          className={`h-10 px-4 rounded-lg text-xs font-medium inline-flex items-center gap-2 cursor-pointer ${
+          className={`h-10 px-4 border text-xs font-swiss font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
             isMuted
-              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35'
-              : 'bg-white/10 hover:bg-white/15 text-white'
+              ? 'border-rose-400/50 bg-rose-500/15 text-rose-300'
+              : 'border-white/15 bg-white/5 hover:bg-white/10 text-[#F5F2EA]'
           }`}
         >
           {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -522,10 +591,10 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
           <button
             type="button"
             onClick={toggleCamera}
-            className={`h-10 px-4 rounded-lg text-xs font-medium inline-flex items-center gap-2 cursor-pointer ${
+            className={`h-10 px-4 border text-xs font-swiss font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
               isCameraOff
-                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35'
-                : 'bg-white/10 hover:bg-white/15 text-white'
+                ? 'border-rose-400/50 bg-rose-500/15 text-rose-300'
+                : 'border-white/15 bg-white/5 hover:bg-white/10 text-[#F5F2EA]'
             }`}
           >
             {isCameraOff ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
@@ -538,7 +607,7 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
             type="button"
             onClick={() => void switchCamera()}
             title="Switch camera"
-            className="h-10 px-3.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-white inline-flex items-center gap-2 cursor-pointer"
+            className="h-10 px-3.5 border border-white/15 bg-white/5 hover:bg-white/10 text-[#F5F2EA] text-xs font-swiss font-medium inline-flex items-center gap-2 cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />
             <span className="hidden sm:inline">Flip</span>
@@ -548,16 +617,16 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
         <button
           type="button"
           onClick={() => setChatOpen((prev) => !prev)}
-          className={`relative h-10 px-4 rounded-lg text-xs font-medium inline-flex items-center gap-2 cursor-pointer ${
+          className={`relative h-10 px-4 border text-xs font-swiss font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
             chatOpen
-              ? 'bg-blue-600 text-white'
-              : 'bg-white/10 hover:bg-white/15 text-white'
+              ? 'border-[#244FC5] bg-[#244FC5] text-white'
+              : 'border-white/15 bg-white/5 hover:bg-white/10 text-[#F5F2EA]'
           }`}
         >
           <MessageSquare className="w-4 h-4" />
           <span className="hidden sm:inline">Chat</span>
           {unreadChat > 0 && !chatOpen && (
-            <span className="px-1.5 py-0.5 rounded bg-blue-500 text-white text-[10px] font-bold">
+            <span className="px-1.5 py-0.5 bg-[#244FC5] text-white text-[10px] font-bold">
               {unreadChat}
             </span>
           )}
@@ -566,7 +635,7 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
         <button
           type="button"
           onClick={handleEnd}
-          className="h-10 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+          className="h-10 px-4 bg-rose-600 hover:bg-rose-500 text-white font-swiss text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
         >
           <PhoneOff className="w-4 h-4" />
           <span>End Call</span>
@@ -584,7 +653,7 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
           <select
             value={reportReason}
             onChange={(e) => setReportReason(e.target.value)}
-            className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
+            className="w-full h-9 px-3 border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-primary)]"
           >
             {REPORT_REASONS.map((r) => (
               <option key={r} value={r}>
@@ -597,7 +666,7 @@ export const VideoCallPage: React.FC<VideoCallPageProps> = ({
             value={reportDetails}
             onChange={(e) => setReportDetails(e.target.value)}
             placeholder="Optional context..."
-            className="w-full px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
+            className="w-full px-3 py-2 border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-primary)]"
           />
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setReportOpen(false)}>

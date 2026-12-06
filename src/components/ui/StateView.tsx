@@ -45,12 +45,12 @@ export const StateView: React.FC<StateViewProps> = ({
   const cfg = iconConfig[kind];
 
   return (
-    <div className="flex flex-col items-center justify-center text-center py-10 px-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-      <div className={`w-10 h-10 rounded-lg border flex items-center justify-center mb-3 ${cfg.tone}`}>
+    <div className="flex flex-col items-center justify-center text-center py-10 px-6 border border-[var(--editorial-border)] bg-[var(--editorial-surface)]">
+      <div className={`w-10 h-10 border flex items-center justify-center mb-3 ${cfg.tone}`}>
         {cfg.icon}
       </div>
-      <h3 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h3>
-      <p className="mt-1 text-sm text-[var(--text-secondary)] max-w-md leading-relaxed">
+      <h3 className="font-swiss text-sm font-semibold text-[var(--editorial-ink)]">{title}</h3>
+      <p className="mt-1 text-sm text-[var(--editorial-ink-muted)] max-w-md leading-relaxed">
         {description}
       </p>
       {actionLabel && onAction && (

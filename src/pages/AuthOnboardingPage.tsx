@@ -6,11 +6,15 @@ import {
   Eye,
   EyeOff,
   Moon,
-  ShieldCheck,
+  Plus,
+  Shield,
   Sun,
   Upload,
+  X,
 } from 'lucide-react';
-import { Button } from '../components/ui/Button';
+import communityPhoto from '../assets/images/editorial_community.jpg';
+import heroPhoto from '../assets/images/editorial_hero.jpg';
+import { StudableLogo } from '../components/brand/StudableLogo';
 import { INTEREST_OPTIONS } from '../constants/appContent';
 import {
   AuthError,
@@ -35,11 +39,11 @@ interface AuthOnboardingPageProps {
   onBackToLanding: () => void;
 }
 
-const CATEGORIES: { value: AccountCategory; desc: string }[] = [
-  { value: 'Student', desc: 'University, graduate, or independent learner' },
-  { value: 'Working Professional', desc: 'Engineer, designer, researcher, or operator' },
-  { value: 'Entrepreneur', desc: 'Founder building a product or company' },
-  { value: 'Mentor', desc: 'Experienced peer sharing practical guidance' },
+const CATEGORIES: { value: AccountCategory; subtitle: string }[] = [
+  { value: 'Student', subtitle: 'University, graduate student, or independent learner' },
+  { value: 'Working Professional', subtitle: 'Engineer, designer, researcher, or operator' },
+  { value: 'Entrepreneur', subtitle: 'Founder building a company or independent project' },
+  { value: 'Mentor', subtitle: 'Experienced peer sharing honest career & craft guidance' },
 ];
 
 const LANGUAGES = ['English', 'Spanish', 'French', 'German', 'Hindi', 'Japanese', 'Mandarin'];
@@ -80,6 +84,9 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
   const [headline, setHeadline] = useState('');
   const [bio, setBio] = useState('');
   const [interests, setInterests] = useState<InterestTag[]>(['Technology', 'Career Development']);
+  const [skills, setSkills] = useState<string[]>([]);
+  const [skillInput, setSkillInput] = useState('');
+  const [languages, setLanguages] = useState<string[]>(['English']);
   const [preferredAudience, setPreferredAudience] = useState<AudiencePreference>('Anyone');
   const [preferredLanguage, setPreferredLanguage] = useState('English');
   const [defaultMatchingMode, setDefaultMatchingMode] = useState<MatchingMode>('interest');
@@ -119,7 +126,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
         onComplete(profile, settings.email || normalizedEmail, settings);
       } catch (err) {
         setAuthError(
-          err instanceof AuthError ? err.detail : 'Unable to sign in. Please try again.'
+          err instanceof AuthError ? err.detail : 'Unable to sign in. Please check your credentials.'
         );
       } finally {
         setAuthSubmitting(false);
@@ -127,22 +134,21 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
       return;
     }
 
-    // Registration validation
     if (displayName.trim().length < 2) {
-      setAuthError('Display name must be at least 2 characters.');
+      setAuthError('Please enter your full name (at least 2 characters).');
       return;
     }
     const parsedAge = Number(ageInput);
     if (!ageInput || Number.isNaN(parsedAge) || parsedAge < 18 || parsedAge > 120) {
-      setAuthError('Studable is exclusively for adults aged 18 or older.');
+      setAuthError('You must be 18 or older to create a Studable account.');
       return;
     }
     if (!passwordChecks.length || !passwordChecks.upper || !passwordChecks.digit) {
-      setAuthError('Password must be 8+ characters with at least one uppercase letter and number.');
+      setAuthError('Password needs 8+ characters, one uppercase letter, and one number.');
       return;
     }
     if (!acceptedTerms) {
-      setAuthError('Please confirm the 18+ community guidelines to continue.');
+      setAuthError('Please confirm that you are 18+ and agree to respectful conduct.');
       return;
     }
 
@@ -175,7 +181,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      setOnboardingError('Profile image must be smaller than 2 MB.');
+      setOnboardingError('Profile photo must be smaller than 2 MB.');
       return;
     }
     const reader = new FileReader();
@@ -194,12 +200,42 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
     );
   };
 
+  const addSkill = () => {
+    const trimmed = skillInput.trim();
+    if (!trimmed) return;
+    if (!skills.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
+      setSkills((prev) => [...prev, trimmed]);
+    }
+    setSkillInput('');
+  };
+
+  const toggleLanguage = (lang: string) => {
+    setLanguages((prev) => {
+      if (prev.includes(lang)) {
+        if (prev.length === 1) return prev;
+        const next = prev.filter((l) => l !== lang);
+        if (preferredLanguage === lang) {
+          setPreferredLanguage(next[0]);
+        }
+        return next;
+      }
+      return [...prev, lang];
+    });
+  };
+
   const handleFinishOnboarding = async () => {
     setOnboardingError(null);
     if (interests.length === 0) {
-      setOnboardingError('Select at least one interest so we can match you well.');
+      setOnboardingError('Select at least one interest so peers can discover you.');
       return;
     }
+    const pendingSkill = skillInput.trim();
+    const finalSkills =
+      pendingSkill && !skills.some((s) => s.toLowerCase() === pendingSkill.toLowerCase())
+        ? [...skills, pendingSkill]
+        : skills;
+    const finalLanguages = languages.length > 0 ? languages : [preferredLanguage];
+
     setSavingOnboarding(true);
     try {
       const { profile, settings } = await updateProfileApi({
@@ -209,15 +245,16 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
         bio: bio.trim(),
         avatar_url: avatarUrl,
         interests,
+        skills: finalSkills,
+        languages: finalLanguages,
         preferred_audience: preferredAudience,
         preferred_language: preferredLanguage,
-        languages: [preferredLanguage],
         default_matching_mode: defaultMatchingMode,
       });
       onComplete(profile, settings.email || email.trim(), settings);
     } catch (err) {
       setOnboardingError(
-        err instanceof AuthError ? err.detail : 'Failed to save your onboarding preferences.'
+        err instanceof AuthError ? err.detail : 'Failed to save your onboarding details.'
       );
     } finally {
       setSavingOnboarding(false);
@@ -225,66 +262,146 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
   };
 
   const inputClass =
-    'w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)]';
+    'w-full h-10 px-3.5 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] text-sm text-[var(--editorial-ink)] placeholder:text-[var(--editorial-ink-subtle)] focus:outline-none focus:border-[var(--editorial-cobalt)]';
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
-      {/* Slim Top Bar */}
-      <header className="h-14 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 sm:px-6 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={onBackToLanding}
-          className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back to Studable
-        </button>
-
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-md bg-[var(--accent)] text-white flex items-center justify-center font-display font-bold text-xs">
-            S
-          </div>
-          <span className="font-display font-semibold text-sm">Studable</span>
+    <div className="min-h-screen bg-[var(--editorial-bg)] text-[var(--editorial-ink)] font-inter grid grid-cols-1 lg:grid-cols-12">
+      {/* Left Editorial Column */}
+      <aside className="hidden lg:flex lg:col-span-5 border-r border-[var(--editorial-border)] bg-[var(--editorial-surface)] p-10 flex-col justify-between gap-8">
+        <div className="flex items-center justify-between">
+          <button type="button" onClick={onBackToLanding} className="cursor-pointer">
+            <StudableLogo size="md" />
+          </button>
+          <button
+            type="button"
+            onClick={onBackToLanding}
+            className="inline-flex items-center gap-1.5 text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)] cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Home
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-          className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-        >
-          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-        </button>
-      </header>
-
-      {/* Main Content */}
-      <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
-        {stage === 'auth' ? (
-          <div className="w-full max-w-md space-y-5">
-            <div className="text-center space-y-1.5">
-              <h1 className="text-2xl font-bold text-[var(--text-primary)]">
-                {mode === 'login' ? 'Welcome back' : 'Create your account'}
-              </h1>
-              <p className="text-sm text-[var(--text-secondary)]">
-                {mode === 'login'
-                  ? 'Sign in to resume conversations and live matching.'
-                  : 'Join students and professionals for real 1-on-1 conversations.'}
-              </p>
+        <div className="space-y-6">
+          <figure className="space-y-2.5">
+            <div className="aspect-[4/3] overflow-hidden border border-[var(--editorial-border)] bg-[var(--editorial-bg)]">
+              <img
+                src={stage === 'auth' ? communityPhoto : heroPhoto}
+                alt={
+                  stage === 'auth'
+                    ? 'Two peers walking together through a sunlit courtyard in conversation'
+                    : 'Two people having an open conversation beside a sunlit window'
+                }
+                className="w-full h-full object-cover object-top"
+              />
             </div>
+            <figcaption className="text-[11px] font-swiss uppercase tracking-[0.1em] text-[var(--editorial-ink-subtle)]">
+              {stage === 'auth'
+                ? 'Studable · Direct human dialogue'
+                : 'A clear profile brings better conversations'}
+            </figcaption>
+          </figure>
 
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)] p-6">
-              {/* Segmented Toggle */}
-              <div className="grid grid-cols-2 p-1 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] mb-5">
+          <div className="space-y-2">
+            <h2 className="font-swiss font-semibold text-2xl leading-[1.15] tracking-[-0.025em] text-[var(--editorial-ink)]">
+              {stage === 'auth' ? (
+                <>
+                  Less scrolling.{' '}
+                  <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
+                    More connecting.
+                  </span>
+                </>
+              ) : (
+                <>
+                  Tell people what you{' '}
+                  <span className="font-editorial italic font-normal text-[var(--editorial-cobalt)]">
+                    care about.
+                  </span>
+                </>
+              )}
+            </h2>
+            <p className="text-sm text-[var(--editorial-ink-muted)] leading-relaxed">
+              {stage === 'auth'
+                ? 'Meet students and working professionals for honest one-on-one conversations across disciplines.'
+                : 'Your background, interests, and languages guide Discover results and help live matches start with real context.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="pt-4 border-t border-[var(--editorial-border)] flex items-center gap-2 text-xs text-[var(--editorial-ink-subtle)]">
+          <Shield className="w-3.5 h-3.5 text-[var(--editorial-cobalt)]" />
+          <span>18+ community · HttpOnly sessions · Private by default</span>
+        </div>
+      </aside>
+
+      {/* Right Interactive Form Column */}
+      <div className="lg:col-span-7 flex flex-col min-h-screen">
+        {/* Top Utility Strip */}
+        <header className="h-14 px-5 sm:px-8 border-b border-[var(--editorial-border)] flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="lg:hidden">
+              <button type="button" onClick={onBackToLanding} className="cursor-pointer">
+                <StudableLogo size="sm" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onBackToLanding}
+              className="hidden lg:inline-flex items-center gap-1.5 text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)] cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Studable
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onBackToLanding}
+              className="lg:hidden px-2.5 h-8 text-xs font-swiss text-[var(--editorial-ink-muted)] cursor-pointer"
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              className="w-8 h-8 inline-flex items-center justify-center border border-[var(--editorial-border)] text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)] cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-5 sm:p-8 lg:p-12">
+          {stage === 'auth' ? (
+            <div className="w-full max-w-md space-y-6">
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-cobalt)]">
+                  {mode === 'login' ? 'Welcome back' : 'Get started'}
+                </p>
+                <h1 className="font-swiss font-semibold text-2xl sm:text-3xl tracking-[-0.03em] text-[var(--editorial-ink)]">
+                  {mode === 'login' ? 'Sign in to Studable' : 'Create your account'}
+                </h1>
+                <p className="text-sm text-[var(--editorial-ink-muted)]">
+                  {mode === 'login'
+                    ? 'Resume your conversations and explore peers.'
+                    : 'Join in under two minutes and start talking with peers.'}
+                </p>
+              </div>
+
+              {/* Segmented Switch */}
+              <div className="grid grid-cols-2 border border-[var(--editorial-border)] bg-[var(--editorial-surface)]">
                 <button
                   type="button"
                   onClick={() => {
                     setMode('login');
                     setAuthError(null);
                   }}
-                  className={`h-8 rounded-md text-xs font-semibold cursor-pointer ${
+                  className={`h-9 text-xs font-swiss font-medium cursor-pointer transition-colors ${
                     mode === 'login'
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)]'
+                      : 'text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)]'
                   }`}
                 >
                   Log in
@@ -295,10 +412,10 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                     setMode('register');
                     setAuthError(null);
                   }}
-                  className={`h-8 rounded-md text-xs font-semibold cursor-pointer ${
+                  className={`h-9 text-xs font-swiss font-medium cursor-pointer transition-colors ${
                     mode === 'register'
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)]'
+                      : 'text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)]'
                   }`}
                 >
                   Sign up
@@ -306,7 +423,10 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
               </div>
 
               {authError && (
-                <div className="mb-4 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2.5 text-xs text-[var(--danger)]">
+                <div
+                  role="alert"
+                  className="border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]"
+                >
                   {authError}
                 </div>
               )}
@@ -317,7 +437,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                     <div className="sm:col-span-2">
                       <label
                         htmlFor="auth-display-name"
-                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                        className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
                       >
                         Full name
                       </label>
@@ -334,7 +454,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                     <div>
                       <label
                         htmlFor="auth-age"
-                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                        className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
                       >
                         Age (18+)
                       </label>
@@ -356,7 +476,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                 <div>
                   <label
                     htmlFor="auth-email"
-                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                    className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
                   >
                     Email address
                   </label>
@@ -375,7 +495,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                 <div>
                   <label
                     htmlFor="auth-password"
-                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                    className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
                   >
                     Password
                   </label>
@@ -386,7 +506,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                       autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={mode === 'login' ? 'Enter your password' : 'At least 8 characters'}
+                      placeholder={mode === 'login' ? 'Enter your password' : 'Create a password'}
                       className={`${inputClass} pr-10`}
                       required
                     />
@@ -394,31 +514,37 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--editorial-ink-subtle)] hover:text-[var(--editorial-ink)] cursor-pointer"
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
 
                   {mode === 'register' && (
-                    <div className="mt-2 flex flex-wrap gap-3 text-[11px]">
+                    <div className="mt-2 flex flex-wrap gap-3 text-[11px] font-swiss">
                       <span
                         className={
-                          passwordChecks.length ? 'text-[var(--success)]' : 'text-[var(--text-muted)]'
+                          passwordChecks.length
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-[var(--editorial-ink-subtle)]'
                         }
                       >
-                        8+ chars
+                        8+ characters
                       </span>
                       <span
                         className={
-                          passwordChecks.upper ? 'text-[var(--success)]' : 'text-[var(--text-muted)]'
+                          passwordChecks.upper
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-[var(--editorial-ink-subtle)]'
                         }
                       >
                         1 uppercase
                       </span>
                       <span
                         className={
-                          passwordChecks.digit ? 'text-[var(--success)]' : 'text-[var(--text-muted)]'
+                          passwordChecks.digit
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-[var(--editorial-ink-subtle)]'
                         }
                       >
                         1 number
@@ -428,12 +554,12 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                 </div>
 
                 {mode === 'register' && (
-                  <label className="flex items-start gap-2.5 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+                  <label className="flex items-start gap-2.5 text-xs text-[var(--editorial-ink-muted)] cursor-pointer pt-1">
                     <input
                       type="checkbox"
                       checked={acceptedTerms}
                       onChange={(e) => setAcceptedTerms(e.target.checked)}
-                      className="mt-0.5 rounded border-[var(--border-strong)] accent-[var(--accent)]"
+                      className="mt-0.5 accent-[var(--editorial-cobalt)]"
                     />
                     <span>
                       I confirm I am at least 18 years old and agree to respectful 1-on-1 conduct.
@@ -441,308 +567,418 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                   </label>
                 )}
 
-                <Button
+                <button
                   type="submit"
-                  className="w-full"
-                  size="lg"
-                  loading={authSubmitting}
+                  disabled={authSubmitting}
+                  className="group w-full h-11 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
                 >
-                  {mode === 'login' ? 'Sign in' : 'Continue to profile setup'}
-                </Button>
+                  {authSubmitting
+                    ? mode === 'login'
+                      ? 'Signing in...'
+                      : 'Creating account...'
+                    : mode === 'login'
+                    ? 'Sign in'
+                    : 'Continue to profile setup'}
+                  {!authSubmitting && (
+                    <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                  )}
+                </button>
               </form>
             </div>
-
-            <div className="flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
-              <ShieldCheck className="w-3.5 h-3.5 text-[var(--success)]" />
-              HttpOnly cookie sessions · Protected by rate limiting
-            </div>
-          </div>
-        ) : (
-          /* 4-Step Onboarding */
-          <div className="w-full max-w-lg rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)] p-6 sm:p-8 space-y-6">
-            <div className="flex items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
-              <div>
-                <p className="text-xs font-mono font-semibold text-[var(--accent)]">
-                  Step {step} of 4
-                </p>
-                <h2 className="text-lg font-bold text-[var(--text-primary)] mt-0.5">
-                  {step === 1 && 'How would you like to introduce yourself?'}
-                  {step === 2 && 'Add a headline and short bio'}
-                  {step === 3 && 'Pick topics you want to talk about'}
-                  {step === 4 && 'Set your default matching preferences'}
-                </h2>
-              </div>
-              <div className="flex items-center gap-1">
-                {[1, 2, 3, 4].map((idx) => (
-                  <span
-                    key={idx}
-                    className={`h-1.5 rounded-full transition-all ${
-                      idx <= step ? 'w-5 bg-[var(--accent)]' : 'w-2 bg-[var(--border-subtle)]'
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            {onboardingError && (
-              <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2.5 text-xs text-[var(--danger)]">
-                {onboardingError}
-              </div>
-            )}
-
-            {step === 1 && (
-              <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] overflow-hidden">
-                {CATEGORIES.map((item) => {
-                  const selected = category === item.value;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      onClick={() => setCategory(item.value)}
-                      className={`w-full px-4 py-3.5 flex items-center justify-between text-left cursor-pointer ${
-                        selected
-                          ? 'bg-[var(--accent-soft)]'
-                          : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]'
-                      }`}
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-[var(--text-primary)]">
-                          {item.value}
-                        </p>
-                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">{item.desc}</p>
-                      </div>
+          ) : (
+            /* 4-Step Editorial Onboarding */
+            <div className="w-full max-w-lg space-y-6">
+              {/* Progress Bar */}
+              <div className="space-y-3 border-b border-[var(--editorial-border)] pb-5">
+                <div className="flex items-center justify-between text-xs font-swiss">
+                  <span className="uppercase tracking-[0.14em] text-[var(--editorial-cobalt)] font-semibold">
+                    Step {step} of 4
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4].map((idx) => (
                       <span
-                        className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                          selected
-                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
-                            : 'border-[var(--border-strong)]'
+                        key={idx}
+                        className={`h-1 transition-all ${
+                          idx <= step
+                            ? 'w-7 bg-[var(--editorial-cobalt)]'
+                            : 'w-3 bg-[var(--editorial-border)]'
                         }`}
-                      >
-                        {selected && <Check className="w-2.5 h-2.5" />}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {step === 2 && (
-              <div className="space-y-4">
-                <div className="flex items-center gap-4">
-                  {avatarUrl ? (
-                    <img
-                      src={avatarUrl}
-                      alt="Profile preview"
-                      className="w-14 h-14 rounded-full object-cover border border-[var(--border-subtle)]"
-                    />
-                  ) : (
-                    <div className="w-14 h-14 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] flex items-center justify-center text-sm font-semibold text-[var(--text-secondary)]">
-                      {(displayName || 'ST').slice(0, 2).toUpperCase()}
-                    </div>
-                  )}
-                  <div className="space-y-1">
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleAvatarUpload}
-                      className="hidden"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<Upload className="w-3.5 h-3.5" />}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      Upload photo
-                    </Button>
-                    <p className="text-[11px] text-[var(--text-muted)]">Optional · Max 2 MB</p>
+                      />
+                    ))}
                   </div>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="onboard-headline"
-                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
-                  >
-                    Headline
-                  </label>
-                  <input
-                    id="onboard-headline"
-                    type="text"
-                    value={headline}
-                    onChange={(e) => setHeadline(e.target.value)}
-                    placeholder={`e.g. CS Undergrad interested in distributed systems`}
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="onboard-bio"
-                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
-                  >
-                    Short bio
-                  </label>
-                  <textarea
-                    id="onboard-bio"
-                    rows={3}
-                    value={bio}
-                    onChange={(e) => setBio(e.target.value)}
-                    placeholder="What are you currently learning, building, or looking to discuss?"
-                    className="w-full px-3 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)]"
-                  />
-                </div>
-              </div>
-            )}
-
-            {step === 3 && (
-              <div className="space-y-3">
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Select one or more interests ({interests.length} selected):
+                <h1 className="font-swiss font-semibold text-2xl tracking-[-0.025em] text-[var(--editorial-ink)]">
+                  {step === 1 && 'Which describes you best?'}
+                  {step === 2 && 'Introduce yourself'}
+                  {step === 3 && 'Share your interests & skills'}
+                  {step === 4 && 'Languages & matching defaults'}
+                </h1>
+                <p className="text-xs sm:text-[13px] text-[var(--editorial-ink-muted)] leading-relaxed">
+                  {step === 1 &&
+                    'Helps peers filter between students, practitioners, founders, and mentors.'}
+                  {step === 2 &&
+                    'A short headline and bio give matches natural context to start talking.'}
+                  {step === 3 &&
+                    'Used to surface relevant people in Discover and pair shared topics live.'}
+                  {step === 4 &&
+                    'Choose the languages you speak comfortably and who you prefer meeting first.'}
                 </p>
-                <div className="flex flex-wrap gap-2">
-                  {INTEREST_OPTIONS.map((tag) => {
-                    const active = interests.includes(tag);
+              </div>
+
+              {onboardingError && (
+                <div
+                  role="alert"
+                  className="border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]"
+                >
+                  {onboardingError}
+                </div>
+              )}
+
+              {step === 1 && (
+                <div className="border border-[var(--editorial-border)] divide-y divide-[var(--editorial-border)]">
+                  {CATEGORIES.map((item) => {
+                    const selected = category === item.value;
                     return (
                       <button
-                        key={tag}
+                        key={item.value}
                         type="button"
-                        onClick={() => toggleInterest(tag)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
-                          active
-                            ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
-                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        onClick={() => setCategory(item.value)}
+                        className={`w-full px-4 py-3.5 flex items-center justify-between text-left cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-[var(--editorial-surface)] border-l-2 border-l-[var(--editorial-cobalt)]'
+                            : 'hover:bg-[var(--editorial-surface)]/55'
                         }`}
                       >
-                        {tag}
+                        <div>
+                          <p className="font-swiss font-semibold text-sm text-[var(--editorial-ink)]">
+                            {item.value}
+                          </p>
+                          <p className="text-xs text-[var(--editorial-ink-muted)] mt-0.5">
+                            {item.subtitle}
+                          </p>
+                        </div>
+                        <span
+                          className={`w-5 h-5 border flex items-center justify-center shrink-0 ${
+                            selected
+                              ? 'bg-[var(--editorial-cobalt)] border-[var(--editorial-cobalt)] text-white'
+                              : 'border-[var(--editorial-border-strong)]'
+                          }`}
+                        >
+                          {selected && <Check className="w-3 h-3" />}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
-              </div>
-            )}
-
-            {step === 4 && (
-              <div className="space-y-4">
-                <div>
-                  <label
-                    htmlFor="onboard-audience"
-                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
-                  >
-                    Who do you prefer connecting with?
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['Anyone', 'Students', 'Professionals'] as AudiencePreference[]).map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setPreferredAudience(opt)}
-                        className={`h-9 rounded-lg text-xs font-medium border cursor-pointer ${
-                          preferredAudience === opt
-                            ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
-                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="onboard-language"
-                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
-                  >
-                    Primary conversation language
-                  </label>
-                  <select
-                    id="onboard-language"
-                    value={preferredLanguage}
-                    onChange={(e) => setPreferredLanguage(e.target.value)}
-                    className={inputClass}
-                  >
-                    {LANGUAGES.map((lang) => (
-                      <option key={lang} value={lang}>
-                        {lang}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                    Default matching mode
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        { id: 'interest', label: 'Shared Interests' },
-                        { id: 'random', label: 'Random Peer' },
-                      ] as { id: MatchingMode; label: string }[]
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setDefaultMatchingMode(opt.id)}
-                        className={`h-9 rounded-lg text-xs font-medium border cursor-pointer ${
-                          defaultMatchingMode === opt.id
-                            ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
-                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-3 border-t border-[var(--border-subtle)]">
-              {step > 1 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setStep((prev) => (prev - 1) as 1 | 2 | 3 | 4)}
-                >
-                  Back
-                </Button>
-              ) : (
-                <span />
               )}
 
-              {step < 4 ? (
-                <Button
-                  type="button"
-                  onClick={() => {
-                    if (step === 3 && interests.length === 0) {
-                      setOnboardingError('Select at least one interest to continue.');
-                      return;
-                    }
-                    setOnboardingError(null);
-                    setStep((prev) => (prev + 1) as 1 | 2 | 3 | 4);
-                  }}
-                >
-                  Continue
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  loading={savingOnboarding}
-                  onClick={handleFinishOnboarding}
-                >
-                  Enter Studable
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Button>
+              {step === 2 && (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-4">
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt="Profile preview"
+                        className="w-14 h-14 rounded-full object-cover border border-[var(--editorial-border-strong)]"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 rounded-full bg-[var(--editorial-surface)] border border-[var(--editorial-border-strong)] flex items-center justify-center font-swiss text-sm font-semibold text-[var(--editorial-ink-muted)]">
+                        {(displayName || 'ST').slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="space-y-1">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleAvatarUpload}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="px-3 h-8 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)] font-swiss text-xs font-medium text-[var(--editorial-ink)] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        Upload photo
+                      </button>
+                      <p className="text-[11px] text-[var(--editorial-ink-subtle)]">
+                        Optional · PNG, JPG, or WebP up to 2 MB
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="onboard-headline"
+                      className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
+                    >
+                      Headline
+                    </label>
+                    <input
+                      id="onboard-headline"
+                      type="text"
+                      value={headline}
+                      onChange={(e) => setHeadline(e.target.value)}
+                      placeholder="e.g. Computer science undergrad exploring distributed systems"
+                      className={inputClass}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="onboard-bio"
+                      className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
+                    >
+                      Short bio
+                    </label>
+                    <textarea
+                      id="onboard-bio"
+                      rows={3}
+                      value={bio}
+                      onChange={(e) => setBio(e.target.value)}
+                      placeholder="What are you studying, building, or curious to talk about?"
+                      className="w-full px-3.5 py-2.5 border border-[var(--editorial-border-strong)] bg-[var(--editorial-bg)] text-sm text-[var(--editorial-ink)] placeholder:text-[var(--editorial-ink-subtle)] focus:outline-none focus:border-[var(--editorial-cobalt)]"
+                    />
+                  </div>
+                </div>
               )}
+
+              {step === 3 && (
+                <div className="space-y-5">
+                  <div className="space-y-2">
+                    <label className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)]">
+                      Interests ({interests.length} selected · pick at least 1)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {INTEREST_OPTIONS.map((tag) => {
+                        const active = interests.includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => toggleInterest(tag)}
+                            className={`px-2.5 py-1.5 text-xs font-swiss border cursor-pointer transition-colors ${
+                              active
+                                ? 'border-[var(--editorial-cobalt)] bg-[var(--editorial-cobalt)] text-white'
+                                : 'border-[var(--editorial-border)] text-[var(--editorial-ink-muted)] hover:border-[var(--editorial-border-strong)]'
+                            }`}
+                          >
+                            {tag}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-3 border-t border-[var(--editorial-border)]">
+                    <label
+                      htmlFor="onboard-skill-input"
+                      className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)]"
+                    >
+                      Skills (optional — helps Discover searches find you)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="onboard-skill-input"
+                        type="text"
+                        value={skillInput}
+                        onChange={(e) => setSkillInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addSkill();
+                          }
+                        }}
+                        placeholder="e.g. Python, Figma, Product Strategy"
+                        className={`flex-1 ${inputClass}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={addSkill}
+                        className="px-3.5 h-10 border border-[var(--editorial-border-strong)] hover:border-[var(--editorial-cobalt)] font-swiss text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add
+                      </button>
+                    </div>
+                    {skills.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {skills.map((skill) => (
+                          <span
+                            key={skill}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[var(--editorial-border)] bg-[var(--editorial-surface)] text-xs font-swiss text-[var(--editorial-ink)]"
+                          >
+                            {skill}
+                            <button
+                              type="button"
+                              aria-label={`Remove ${skill}`}
+                              onClick={() =>
+                                setSkills((prev) => prev.filter((item) => item !== skill))
+                              }
+                              className="text-[var(--editorial-ink-subtle)] hover:text-[var(--editorial-ink)] cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {step === 4 && (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-2">
+                      Languages you speak ({languages.length} selected)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {LANGUAGES.map((lang) => {
+                        const active = languages.includes(lang);
+                        return (
+                          <button
+                            key={lang}
+                            type="button"
+                            onClick={() => toggleLanguage(lang)}
+                            className={`px-2.5 py-1 text-xs font-swiss border cursor-pointer ${
+                              active
+                                ? 'border-[var(--editorial-cobalt)] bg-[var(--editorial-cobalt)] text-white'
+                                : 'border-[var(--editorial-border)] text-[var(--editorial-ink-muted)]'
+                            }`}
+                          >
+                            {lang}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="onboard-language"
+                      className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
+                    >
+                      Primary language for Connect Live
+                    </label>
+                    <select
+                      id="onboard-language"
+                      value={preferredLanguage}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setPreferredLanguage(next);
+                        setLanguages((prev) => (prev.includes(next) ? prev : [...prev, next]));
+                      }}
+                      className={inputClass}
+                    >
+                      {LANGUAGES.map((lang) => (
+                        <option key={lang} value={lang}>
+                          {lang}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-2">
+                      Who would you prefer to connect with?
+                    </label>
+                    <div className="grid grid-cols-3 border border-[var(--editorial-border)]">
+                      {(['Anyone', 'Students', 'Professionals'] as AudiencePreference[]).map(
+                        (opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => setPreferredAudience(opt)}
+                            className={`h-9 text-xs font-swiss font-medium cursor-pointer ${
+                              preferredAudience === opt
+                                ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)]'
+                                : 'text-[var(--editorial-ink-muted)]'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-2">
+                      Default matching style
+                    </label>
+                    <div className="grid grid-cols-2 border border-[var(--editorial-border)]">
+                      {(
+                        [
+                          { id: 'interest', label: 'Shared Interests' },
+                          { id: 'random', label: 'Random Peer' },
+                        ] as { id: MatchingMode; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setDefaultMatchingMode(opt.id)}
+                          className={`h-9 text-xs font-swiss font-medium cursor-pointer ${
+                            defaultMatchingMode === opt.id
+                              ? 'bg-[var(--editorial-ink)] text-[var(--editorial-bg)]'
+                              : 'text-[var(--editorial-ink-muted)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-4 border-t border-[var(--editorial-border)]">
+                {step > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setStep((prev) => (prev - 1) as 1 | 2 | 3 | 4)}
+                    className="px-3.5 h-9 border border-[var(--editorial-border-strong)] font-swiss text-xs font-medium text-[var(--editorial-ink)] cursor-pointer"
+                  >
+                    Back
+                  </button>
+                ) : (
+                  <span />
+                )}
+
+                {step < 4 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (step === 3 && interests.length === 0) {
+                        setOnboardingError('Select at least one interest to continue.');
+                        return;
+                      }
+                      setOnboardingError(null);
+                      setStep((prev) => (prev + 1) as 1 | 2 | 3 | 4);
+                    }}
+                    className="px-5 h-10 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    Continue
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={savingOnboarding}
+                    onClick={handleFinishOnboarding}
+                    className="px-6 h-10 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-xs font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-55"
+                  >
+                    {savingOnboarding ? 'Saving profile...' : 'Enter Studable'}
+                    {!savingOnboarding && <ArrowRight className="w-3.5 h-3.5" />}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
-      </main>
+          )}
+        </main>
+      </div>
     </div>
   );
 };

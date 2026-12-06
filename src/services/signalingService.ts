@@ -116,6 +116,7 @@ export class SignalingService {
         if (this.shouldReconnect && this.reconnectAttempts < this.maxReconnects) {
           this.reconnectAttempts += 1;
           const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 30_000);
+          if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
           this.reconnectTimer = setTimeout(() => void this.connect(), delay);
         }
       };
