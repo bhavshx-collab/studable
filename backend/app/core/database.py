@@ -10,6 +10,7 @@ the frontend and backend remain fully functional for local testing.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Generator
 
 from sqlalchemy import create_engine, event, text
@@ -58,7 +59,8 @@ def _init_engine():
         logger.info("Using SQLite database: %s", redact_url_credentials(settings.DATABASE_URL))
         eng = _create_sqlite_engine(settings.DATABASE_URL)
         import app.models  # noqa: F401
-        Base.metadata.create_all(bind=eng)
+        if os.environ.get("STUDABLE_ALEMBIC_RUNNING") != "1":
+            Base.metadata.create_all(bind=eng)
         _is_fallback_sqlite = True
         return eng
 

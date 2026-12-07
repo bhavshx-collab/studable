@@ -20,10 +20,12 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
 from redis.asyncio import Redis
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, get_db
 from app.core.redis import get_redis
+from app.models.connection import Connection
 from app.models.user import User, UserAvatar, UserInterest, UserLanguage, UserSkill
 from app.schemas.auth import UserMeResponse
 from app.services.auth_service import revoke_all_user_sessions
@@ -167,7 +169,28 @@ def update_my_profile(
 
     db.commit()
     db.refresh(current_user)
-    return UserMeResponse.model_validate(current_user)
+    return _to_user_me_response(current_user, db)
+
+
+def _to_user_me_response(user: User, db: Session) -> UserMeResponse:
+    resp = UserMeResponse.model_validate(user)
+    resp.connection_count = (
+        db.execute(
+            select(func.count())
+            .select_from(Connection)
+            .where(
+                and_(
+                    Connection.status == "accepted",
+                    or_(
+                        Connection.requester_id == user.id,
+                        Connection.recipient_id == user.id,
+                    ),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    return resp
 
 
 @router.post("/users/me/avatar", response_model=UserMeResponse, summary="Upload profile picture")
@@ -239,7 +262,7 @@ async def upload_my_avatar(
     current_user.avatar_url = f"/api/v1/users/{current_user.id}/avatar?v={digest[:12]}"
     db.commit()
     db.refresh(current_user)
-    return UserMeResponse.model_validate(current_user)
+    return _to_user_me_response(current_user, db)
 
 
 @router.get("/users/{user_id}/avatar", summary="Fetch persisted user profile picture")

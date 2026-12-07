@@ -20,26 +20,30 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_table(
-        "user_avatars",
-        sa.Column(
-            "user_id",
-            UUID(as_uuid=False),
-            sa.ForeignKey("users.id", ondelete="CASCADE"),
-            primary_key=True,
-        ),
-        sa.Column("content_type", sa.String(length=64), nullable=False),
-        sa.Column("data", sa.LargeBinary(), nullable=False),
-        sa.Column("size_bytes", sa.Integer(), nullable=False),
-        sa.Column("sha256", sa.String(length=64), nullable=False),
-        sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.func.now(),
-            nullable=False,
-        ),
-    )
+    bind = op.get_bind()
+    if not sa.inspect(bind).has_table("user_avatars"):
+        op.create_table(
+            "user_avatars",
+            sa.Column(
+                "user_id",
+                UUID(as_uuid=False),
+                sa.ForeignKey("users.id", ondelete="CASCADE"),
+                primary_key=True,
+            ),
+            sa.Column("content_type", sa.String(length=64), nullable=False),
+            sa.Column("data", sa.LargeBinary(), nullable=False),
+            sa.Column("size_bytes", sa.Integer(), nullable=False),
+            sa.Column("sha256", sa.String(length=64), nullable=False),
+            sa.Column(
+                "updated_at",
+                sa.DateTime(timezone=True),
+                server_default=sa.func.now(),
+                nullable=False,
+            ),
+        )
 
 
 def downgrade() -> None:
-    op.drop_table("user_avatars")
+    bind = op.get_bind()
+    if sa.inspect(bind).has_table("user_avatars"):
+        op.drop_table("user_avatars")

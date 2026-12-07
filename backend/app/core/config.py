@@ -31,6 +31,17 @@ class Settings(BaseSettings):
         "postgresql+psycopg://postgres:postgres@localhost:5432/studable"
     )
 
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        """Ensure postgres:// / postgresql:// URLs use the installed psycopg3 driver."""
+        cleaned = str(value).strip() if value else ""
+        if cleaned.startswith("postgres://"):
+            return "postgresql+psycopg://" + cleaned[len("postgres://"):]
+        if cleaned.startswith("postgresql://"):
+            return "postgresql+psycopg://" + cleaned[len("postgresql://"):]
+        return cleaned
+
     # â”€â”€ CORS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     # Env var: ALLOWED_ORIGINS (Railway) or CORS_ORIGINS
     # pydantic-settings v2 decodes List[str] as JSON before validators;

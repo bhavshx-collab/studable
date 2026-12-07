@@ -250,3 +250,18 @@ def test_upload_requires_authentication_and_cleans_up_on_delete(
     assert deleted.status_code == 200
     assert db.get(UserAvatar, user.id) is None
     assert client.get(avatar_url).status_code == 404
+
+
+def test_health_routes_and_database_url_normalization(client: TestClient, monkeypatch):
+    from app.core.config import Settings
+
+    assert client.get("/health").status_code == 200
+    assert client.get("/api/v1/health").status_code == 200
+
+    monkeypatch.setenv("DATABASE_URL", "postgres://u:p@host:5432/db")
+    s1 = Settings()
+    assert s1.DATABASE_URL == "postgresql+psycopg://u:p@host:5432/db"
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@host:5432/db")
+    s2 = Settings()
+    assert s2.DATABASE_URL == "postgresql+psycopg://u:p@host:5432/db"

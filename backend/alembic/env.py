@@ -15,6 +15,7 @@ from sqlalchemy import engine_from_config, pool
 
 # Make the app package importable from backend/
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+os.environ.setdefault("STUDABLE_ALEMBIC_RUNNING", "1")
 
 from app.core.database import Base  # noqa: E402
 from app.core.config import settings  # noqa: E402

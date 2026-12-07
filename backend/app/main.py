@@ -242,6 +242,11 @@ app.include_router(signaling_ws.router, prefix="/api/v1")
 
 
 # â”€â”€ Root â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+@app.get("/health", tags=["Health"], summary="Root health check alias")
+async def root_health() -> dict:
+    return await health.health_check()
+
+
 @app.get("/", tags=["Root"], summary="API root")
 def root() -> dict:
     return {
