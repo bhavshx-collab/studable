@@ -680,7 +680,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               open={reportOpen}
               onClose={() => setReportOpen(false)}
               title={`Report ${peer.displayName}`}
-              description="Reports go directly to Studable moderation review."
+              description="Reports go directly to BeyondPeer moderation review."
             >
               <div className="space-y-4">
                 <div>

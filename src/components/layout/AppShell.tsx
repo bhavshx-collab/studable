@@ -185,7 +185,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               {userName}
             </p>
             <p className="text-[11px] text-[var(--editorial-ink-subtle)] truncate">
-              {currentUser.headline || 'Studable Member'}
+              {currentUser.headline || 'BeyondPeer Member'}
             </p>
           </div>
         </button>

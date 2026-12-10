@@ -171,7 +171,7 @@ def _sanitize_display_name(raw_name: Any, email: str) -> str:
         if len(cleaned) >= 2:
             return cleaned[:80]
     prefix = email.split("@")[0].replace(".", " ").replace("_", " ").strip()
-    return (prefix or "Studable Member")[:80]
+    return (prefix or "BeyondPeer Member")[:80]
 
 
 async def verify_google_id_token(id_token: str, expected_nonce: str) -> GoogleIdentity:

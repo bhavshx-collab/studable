@@ -36,7 +36,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({
               Administrator Access Restricted
             </h1>
             <p className="text-sm text-[var(--editorial-ink-muted)] leading-relaxed">
-              The Studable Safety Desk is restricted to verified platform administrators.
+              The BeyondPeer Safety Desk is restricted to verified platform administrators.
             </p>
           </div>
 

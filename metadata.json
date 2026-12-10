@@ -1,6 +1,6 @@
 {
-  "name": "Studable",
-  "description": "Real-time social and professional connection platform for students, young professionals, entrepreneurs, and mentors.",
+  "name": "BeyondPeer",
+  "description": "A real-time networking platform where students and professionals meet, exchange ideas and discover opportunities.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

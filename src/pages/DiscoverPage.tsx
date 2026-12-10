@@ -666,7 +666,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                       </p>
                     ) : (
                       <p className="text-xs text-[var(--editorial-ink-subtle)] italic">
-                        Open to thoughtful conversations on Studable.
+                        Open to thoughtful conversations on BeyondPeer.
                       </p>
                     )}
 

@@ -291,7 +291,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             </div>
 
             <p className="text-sm sm:text-base text-[var(--editorial-ink-muted)] max-w-xl">
-              {profile.headline || `${profile.category} on Studable`}
+              {profile.headline || `${profile.category} on BeyondPeer`}
             </p>
 
             <div className="flex flex-wrap items-center gap-5 pt-1 text-xs font-swiss text-[var(--editorial-ink-subtle)]">
@@ -639,7 +639,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   {profile.category}
                 </p>
                 <p className="text-xs sm:text-sm text-[var(--editorial-ink-muted)] leading-relaxed">
-                  {profile.headline || `${profile.category} on Studable`}
+                  {profile.headline || `${profile.category} on BeyondPeer`}
                 </p>
               </div>
             </section>

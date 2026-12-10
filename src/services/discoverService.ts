@@ -25,7 +25,7 @@ export async function discoverUsersApi(
   signal?: AbortSignal
 ): Promise<DiscoverUsersResult> {
   if (!getAccessToken()) {
-    throw new Error('Authentication required to browse Studable members.');
+    throw new Error('Authentication required to browse BeyondPeer members.');
   }
 
   const url = buildApiUrl('/api/v1/discover/users', {
@@ -47,7 +47,7 @@ export async function discoverUsersApi(
   const res = await apiFetch(url, { method: 'GET', signal });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(extractApiErrorMessage(data, 'Could not load Studable members.'));
+    throw new Error(extractApiErrorMessage(data, 'Could not load BeyondPeer members.'));
   }
 
   return {

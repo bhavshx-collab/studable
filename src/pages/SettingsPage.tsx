@@ -711,7 +711,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <Modal
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
-        title="Delete your Studable account?"
+        title="Delete your BeyondPeer account?"
         description="This permanently deletes your account, messages, and connections. It cannot be undone."
       >
         <div className="space-y-4">

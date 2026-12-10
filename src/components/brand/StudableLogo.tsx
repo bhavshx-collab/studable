@@ -20,7 +20,7 @@ const WORDMARK_CLASSES = {
 };
 
 /**
- * Studable brand mark ("Counterpoint"):
+ * BeyondPeer brand mark ("Counterpoint"):
  * Two geometric figures leaning toward a shared negative-space channel.
  */
 export const StudableLogo: React.FC<StudableLogoProps> = ({
@@ -58,7 +58,7 @@ export const StudableLogo: React.FC<StudableLogoProps> = ({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden={variant === 'horizontal' ? true : undefined}
-        aria-label={variant === 'symbol' ? 'Studable' : undefined}
+        aria-label={variant === 'symbol' ? 'BeyondPeer' : undefined}
         className="shrink-0"
       >
         <path
@@ -76,7 +76,7 @@ export const StudableLogo: React.FC<StudableLogoProps> = ({
           className={`font-swiss font-bold tracking-[-0.04em] leading-none ${WORDMARK_CLASSES[size]}`}
           style={{ color: primaryFill }}
         >
-          studable
+          beyondpeer
           <span style={{ color: accentFill }}>.</span>
         </span>
       )}

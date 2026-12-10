@@ -94,7 +94,7 @@ async def _batch_get_presence(
 @router.get(
     "/users",
     response_model=DiscoverUsersResponse,
-    summary="Discover registered Studable members",
+    summary="Discover registered BeyondPeer members",
 )
 async def discover_users(
     q: Optional[str] = Query(

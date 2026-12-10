@@ -172,7 +172,7 @@ def update_my_profile(
         if body.age < 18:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="You must be 18 or older to use Studable.",
+                detail="You must be 18 or older to use BeyondPeer.",
             )
         current_user.is_adult_verified = True
         current_user.is_minor = False
@@ -181,7 +181,7 @@ def update_my_profile(
         if not current_user.is_adult_verified or body.accepted_terms is not True:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="You must confirm you are 18 or older and agree to Studable's terms to continue.",
+                detail="You must confirm you are 18 or older and agree to BeyondPeer's terms to continue.",
             )
         current_user.onboarding_completed = True
 

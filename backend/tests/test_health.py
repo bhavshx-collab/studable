@@ -22,7 +22,7 @@ client = TestClient(app)
 class TestAppMetadata:
     def test_app_title(self):
         """The FastAPI application must carry the correct product name."""
-        assert app.title == "Studable API"
+        assert app.title == "BeyondPeer API"
 
     def test_app_version(self):
         """Version must follow semantic versioning starting at 1.0.0."""
@@ -37,7 +37,7 @@ class TestRootEndpoint:
 
     def test_root_message(self):
         response = client.get("/")
-        assert response.json()["message"] == "Studable API is running"
+        assert response.json()["message"] == "BeyondPeer API is running"
 
     def test_root_has_docs_link(self):
         response = client.get("/")
@@ -59,7 +59,7 @@ class TestHealthEndpointConnected:
     def test_service_field(self):
         with patch("app.api.routes.health.check_db_connection", return_value=True):
             response = client.get("/api/v1/health")
-        assert response.json()["service"] == "Studable API"
+        assert response.json()["service"] == "BeyondPeer API"
 
     def test_database_connected(self):
         with patch("app.api.routes.health.check_db_connection", return_value=True):
@@ -103,7 +103,7 @@ class TestApiDocumentation:
     def test_openapi_schema_has_correct_title(self):
         response = client.get("/openapi.json")
         schema = response.json()
-        assert schema["info"]["title"] == "Studable API"
+        assert schema["info"]["title"] == "BeyondPeer API"
 
     def test_health_route_in_schema(self):
         response = client.get("/openapi.json")

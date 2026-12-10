@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     """Application-wide settings loaded from environment variables."""
 
     # â”€â”€ Application â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    APP_NAME: str = "Studable API"
+    APP_NAME: str = "BeyondPeer API"
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = False
     ENVIRONMENT: str = "development"  # development | staging | production
@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     SMTP_TLS: bool = True
     EMAILS_FROM_EMAIL: str = "noreply@studable.app"
-    EMAILS_FROM_NAME: str = "Studable"
+    EMAILS_FROM_NAME: str = "BeyondPeer"
 
     # Google OAuth 2.0 / OIDC
     GOOGLE_CLIENT_ID: str = ""
@@ -133,7 +133,7 @@ class Settings(BaseSettings):
         if is_prod:
             if len(cleaned) < 32:
                 raise ValueError("JWT_SECRET_KEY must be at least 32 characters in production.")
-            weak_markers = ("replace_with", "changeme", "studable", "default", "secret_key", "test-secret")
+            weak_markers = ("replace_with", "changeme", "studable", "beyondpeer", "default", "secret_key", "test-secret")
             if any(marker in cleaned.lower() for marker in weak_markers) or len(set(cleaned)) < 10:
                 raise ValueError("JWT_SECRET_KEY is too weak or uses a placeholder value.")
         return cleaned

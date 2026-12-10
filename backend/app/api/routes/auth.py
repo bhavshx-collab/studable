@@ -91,7 +91,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
     "/register",
     response_model=RegisterResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Create a new Studable account",
+    summary="Create a new BeyondPeer account",
 )
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def register(
@@ -618,7 +618,7 @@ async def google_link_confirm(
         await redis.delete(redis_key)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="This Google account is already linked to another Studable account.",
+            detail="This Google account is already linked to another BeyondPeer account.",
         )
 
     await redis.delete(redis_key)

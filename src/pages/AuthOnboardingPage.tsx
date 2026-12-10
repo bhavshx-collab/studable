@@ -248,7 +248,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
     }
     const parsedAge = Number(ageInput);
     if (!ageInput || Number.isNaN(parsedAge) || parsedAge < 18 || parsedAge > 120) {
-      setAuthError('You must be 18 or older to create a Studable account.');
+      setAuthError('You must be 18 or older to create a BeyondPeer account.');
       return;
     }
     if (!passwordChecks.length || !passwordChecks.upper || !passwordChecks.digit) {
@@ -355,7 +355,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
       const { profile, settings } = await updateProfileApi({
         display_name: displayName.trim() || undefined,
         category,
-        headline: headline.trim() || `${category} on Studable`,
+        headline: headline.trim() || `${category} on BeyondPeer`,
         bio: bio.trim(),
         avatar_url:
           avatarUrl && !avatarUrl.toLowerCase().startsWith('data:')
@@ -421,7 +421,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
             </div>
             <figcaption className="text-[11px] font-swiss uppercase tracking-[0.1em] text-[var(--editorial-ink-subtle)]">
               {stage === 'auth'
-                ? 'Studable · Direct human dialogue'
+                ? 'BeyondPeer · Beyond connections. Beyond boundaries.'
                 : 'A clear profile brings better conversations'}
             </figcaption>
           </figure>
@@ -474,7 +474,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
               className="hidden lg:inline-flex items-center gap-1.5 text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)] cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Back to Studable
+              Back to BeyondPeer
             </button>
           </div>
 
@@ -505,7 +505,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                   {mode === 'login' ? 'Welcome back' : 'Get started'}
                 </p>
                 <h1 className="font-swiss font-semibold text-2xl sm:text-3xl tracking-[-0.03em] text-[var(--editorial-ink)]">
-                  {mode === 'login' ? 'Sign in to Studable' : 'Create your account'}
+                  {mode === 'login' ? 'Sign in to BeyondPeer' : 'Create your account'}
                 </h1>
                 <p className="text-sm text-[var(--editorial-ink-muted)]">
                   {mode === 'login'
@@ -572,7 +572,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                       <strong className="text-[var(--editorial-ink)]">
                         {pendingGoogleLinkEmail}
                       </strong>
-                      . Enter your Studable password once to securely connect Google Sign-In.
+                      . Enter your BeyondPeer password once to securely connect Google Sign-In.
                     </p>
                   </div>
 
@@ -1237,7 +1237,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                         }
                         const parsedAge = Number(ageInput);
                         if (!ageInput || Number.isNaN(parsedAge) || parsedAge < 18 || parsedAge > 120) {
-                          setOnboardingError('You must be 18 or older to use Studable.');
+                          setOnboardingError('You must be 18 or older to use BeyondPeer.');
                           return;
                         }
                         if (!acceptedTerms) {
@@ -1264,7 +1264,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                     onClick={handleFinishOnboarding}
                     className="px-6 h-10 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-xs font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-55"
                   >
-                    {savingOnboarding ? 'Saving profile...' : 'Enter Studable'}
+                    {savingOnboarding ? 'Saving profile...' : 'Enter BeyondPeer'}
                     {!savingOnboarding && <ArrowRight className="w-3.5 h-3.5" />}
                   </button>
                 )}

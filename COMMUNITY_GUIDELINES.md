@@ -1,8 +1,8 @@
-# Studable — Community Guidelines
+# BeyondPeer — Community Guidelines
 
 **Our Mission:** To provide a safe, respectful, and constructive networking space where students, professionals, entrepreneurs, and mentors can connect and collaborate.
 
-To ensure that Studable remains a positive community for everyone, all members are expected to uphold the following guidelines.
+To ensure that BeyondPeer remains a positive community for everyone, all members are expected to uphold the following guidelines.
 
 ---
 
@@ -29,7 +29,7 @@ The following behaviors will result in **immediate suspension or permanent banni
 
 - **Respect Boundaries:** If a peer declines a match proposal or ends a conversation, respect their decision.
 - **Keep Lobby Clean:** Do not spam the matching lobby or repeatedly join and cancel queues to disrupt pairing algorithms.
-- **No Promotional Spam:** Studable is a networking platform, not a marketing board. Do not blast sales pitches or affiliate links.
+- **No Promotional Spam:** BeyondPeer is a networking platform, not a marketing board. Do not blast sales pitches or affiliate links.
 
 ---
 

@@ -58,7 +58,7 @@ class RegisterRequest(BaseModel):
     @classmethod
     def validate_age(cls, v: int | None) -> int | None:
         if v is not None and v < 13:
-            raise ValueError("You must be at least 13 years old to use Studable.")
+            raise ValueError("You must be at least 13 years old to use BeyondPeer.")
         return v
 
 

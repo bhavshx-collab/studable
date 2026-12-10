@@ -1,15 +1,15 @@
-# Studable — Privacy Policy
+# BeyondPeer — Privacy Policy
 
 **Effective Date:** November 26, 2026  
 **Last Updated:** November 26, 2026
 
-Welcome to Studable ("we", "our", or "us"). We are committed to protecting your privacy and ensuring you have a safe and constructive networking experience. This Privacy Policy explains how we collect, use, store, and protect your information when you access or use the Studable application, website, and related real-time networking services.
+Welcome to BeyondPeer ("we", "our", or "us"). We are committed to protecting your privacy and ensuring you have a safe and constructive networking experience. This Privacy Policy explains how we collect, use, store, and protect your information when you access or use the BeyondPeer application, website, and related real-time networking services.
 
 ---
 
 ## 1. Age Eligibility & COPPA Compliance
 
-Studable is intended strictly for individuals aged **13 years or older**. In accordance with the Children’s Online Privacy Protection Act (COPPA) and international child privacy regulations:
+BeyondPeer is intended strictly for individuals aged **13 years or older**. In accordance with the Children’s Online Privacy Protection Act (COPPA) and international child privacy regulations:
 - We do not knowingly collect, solicit, or maintain personal information from anyone under the age of 13.
 - During registration, age verification is enforced. Any registration indicating an age under 13 is automatically rejected.
 - If we become aware that an account belongs to a user under the age of 13, that account and all associated personal data will be deleted immediately.

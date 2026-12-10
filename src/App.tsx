@@ -418,7 +418,7 @@ function AppRoutes() {
         setAuthErrorMessage(
           err instanceof Error
             ? err.message
-            : 'Unable to reach Studable authentication servers.'
+            : 'Unable to reach BeyondPeer authentication servers.'
         );
         setAuthStatus('network_error');
         return;
@@ -724,7 +724,7 @@ function AppRoutes() {
     );
     setActionBanner(
       ok
-        ? { kind: 'success', text: 'Report submitted to Studable safety review.' }
+        ? { kind: 'success', text: 'Report submitted to BeyondPeer safety review.' }
         : { kind: 'error', text: 'Could not submit report. Please try again.' }
     );
   };
@@ -995,7 +995,7 @@ function AppRoutes() {
             title="Connection Interrupted"
             description={
               authErrorMessage ||
-              'Unable to reach Studable servers right now. Your session was not cleared.'
+              'Unable to reach BeyondPeer servers right now. Your session was not cleared.'
             }
             actionLabel="Retry Session Check"
             onAction={restoreSession}
@@ -1023,7 +1023,7 @@ function AppRoutes() {
             title="Connection Interrupted"
             description={
               authErrorMessage ||
-              'Unable to reach Studable servers right now. Your session was not cleared.'
+              'Unable to reach BeyondPeer servers right now. Your session was not cleared.'
             }
             actionLabel="Retry Session Check"
             onAction={restoreSession}
@@ -1403,7 +1403,7 @@ function AppRoutes() {
       <StateView
         kind="empty"
         title="Page Not Found"
-        description={`The route "${pathname}" does not exist on Studable.`}
+        description={`The route "${pathname}" does not exist on BeyondPeer.`}
         actionLabel="Go to Home"
         onAction={() => navigate('/')}
       />

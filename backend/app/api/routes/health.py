@@ -18,7 +18,7 @@ router = APIRouter(tags=["Health"])
     "/health",
     summary="Health check",
     description=(
-        "Returns the operational status of the Studable API, its PostgreSQL "
+        "Returns the operational status of the BeyondPeer API, its PostgreSQL "
         "database connection, and its Redis connection. The application is "
         "considered healthy even when external services are temporarily unavailable."
     ),
@@ -38,7 +38,7 @@ async def health_check() -> dict:
 
     return {
         "status": "healthy",
-        "service": "Studable API",
+        "service": "BeyondPeer API",
         "database": "connected" if db_ok else "unavailable",
         "redis": "connected" if redis_ok else "unavailable",
     }

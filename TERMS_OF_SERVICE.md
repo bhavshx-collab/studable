@@ -1,23 +1,23 @@
-# Studable — Terms of Service
+# BeyondPeer — Terms of Service
 
 **Effective Date:** November 26, 2026  
 **Last Updated:** November 26, 2026
 
-Please read these Terms of Service ("Terms") carefully before using Studable. By accessing or using Studable, you agree to be bound by these Terms. If you do not agree to all terms, do not access or use the platform.
+Please read these Terms of Service ("Terms") carefully before using BeyondPeer. By accessing or using BeyondPeer, you agree to be bound by these Terms. If you do not agree to all terms, do not access or use the platform.
 
 ---
 
 ## 1. Eligibility
 
-- You must be at least **13 years of age** to create an account or use Studable.
+- You must be at least **13 years of age** to create an account or use BeyondPeer.
 - By creating an account, you represent and warrant that you meet this minimum age requirement and have the legal capacity to enter into these Terms.
-- You may not use Studable if you have previously been suspended or banned from the platform.
+- You may not use BeyondPeer if you have previously been suspended or banned from the platform.
 
 ---
 
 ## 2. User Accounts & Security
 
-- **Account Confidentiality:** You are responsible for safeguarding your login credentials. You agree to notify Studable immediately upon discovering any unauthorized use of your account.
+- **Account Confidentiality:** You are responsible for safeguarding your login credentials. You agree to notify BeyondPeer immediately upon discovering any unauthorized use of your account.
 - **Accurate Information:** You agree to provide accurate and truthful profile information and keep your contact email up to date.
 - **One Account Per User:** Impersonation of any individual or entity or creation of automated bot accounts is strictly prohibited.
 
@@ -45,7 +45,7 @@ You agree that you will **not**:
 
 ## 5. Content Moderation & Enforcement
 
-- **Community Protection:** Studable reserves the right to review reported conversations, user profiles, and activity logs to investigate violations of these Terms.
+- **Community Protection:** BeyondPeer reserves the right to review reported conversations, user profiles, and activity logs to investigate violations of these Terms.
 - **Disciplinary Actions:** Violations may result in warnings, temporary account suspension, permanent bans, or immediate session termination.
 - **Session Revocation:** Suspended accounts are immediately logged out of all active sessions and denied access to API and WebSocket services.
 
@@ -53,9 +53,9 @@ You agree that you will **not**:
 
 ## 6. Disclaimers & Limitation of Liability
 
-- **As-Is Basis:** Studable is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind.
-- **User Interactions:** You are solely responsible for your interactions with other users. Studable does not conduct criminal background checks on users.
-- **Limitation of Liability:** To the maximum extent permitted by applicable law, Studable and its officers, employees, and agents shall not be liable for any indirect, incidental, special, or consequential damages.
+- **As-Is Basis:** BeyondPeer is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind.
+- **User Interactions:** You are solely responsible for your interactions with other users. BeyondPeer does not conduct criminal background checks on users.
+- **Limitation of Liability:** To the maximum extent permitted by applicable law, BeyondPeer and its officers, employees, and agents shall not be liable for any indirect, incidental, special, or consequential damages.
 
 ---
 
@@ -67,6 +67,6 @@ These Terms shall be governed by and construed in accordance with the laws of th
 
 ## 8. Modifications to Terms
 
-We may update these Terms from time to time. Continued use of Studable after any changes constitutes acceptance of the updated Terms.
+We may update these Terms from time to time. Continued use of BeyondPeer after any changes constitutes acceptance of the updated Terms.
 
 For questions regarding these Terms, contact `legal@studable.app`.

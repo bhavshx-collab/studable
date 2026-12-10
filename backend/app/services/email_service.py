@@ -61,9 +61,9 @@ async def send_email(to_email: str, subject: str, html_body: str, text_body: str
 async def send_verification_email(to_email: str, token: str) -> bool:
     """Send an account email verification message."""
     verify_url = f"{settings.FRONTEND_URL}/auth/verify-email?token={token}"
-    subject = "Verify your Studable account"
+    subject = "Verify your BeyondPeer account"
     text_body = (
-        f"Welcome to Studable!\n\n"
+        f"Welcome to BeyondPeer!\n\n"
         f"Please verify your email address by opening the following link:\n"
         f"{verify_url}\n\n"
         f"This link will expire in 24 hours.\n"
@@ -71,7 +71,7 @@ async def send_verification_email(to_email: str, token: str) -> bool:
     )
     html_body = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; background: #0B0D14; color: #F5F6FA; border-radius: 12px; border: 1px solid rgba(255,255,255,0.08);">
-      <h2 style="color: #36B9E9; margin-top: 0;">Welcome to Studable</h2>
+      <h2 style="color: #36B9E9; margin-top: 0;">Welcome to BeyondPeer</h2>
       <p style="color: #9299AC; line-height: 1.6;">Thank you for registering. Confirm your email to start discovering and connecting with peers:</p>
       <div style="margin: 32px 0;">
         <a href="{verify_url}" style="background: #36B9E9; color: #0B0D14; font-weight: 600; text-decoration: none; padding: 12px 24px; border-radius: 8px; display: inline-block;">Verify Email Address</a>
@@ -86,10 +86,10 @@ async def send_verification_email(to_email: str, token: str) -> bool:
 async def send_password_reset_email(to_email: str, token: str) -> bool:
     """Send a password reset instructions message."""
     reset_url = f"{settings.FRONTEND_URL}/auth/reset-password?token={token}"
-    subject = "Reset your Studable password"
+    subject = "Reset your BeyondPeer password"
     text_body = (
         f"Hello,\n\n"
-        f"A password reset was requested for your Studable account.\n"
+        f"A password reset was requested for your BeyondPeer account.\n"
         f"Use the link below to set a new password:\n"
         f"{reset_url}\n\n"
         f"This link expires in 15 minutes.\n"

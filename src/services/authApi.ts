@@ -364,7 +364,7 @@ function mapMeResponse(data: any): { profile: UserProfile; settings: OwnAccountS
     displayName: data.display_name,
     avatarUrl: resolveAvatarUrl(data.avatar_url, API_BASE_URL),
     category,
-    headline: data.headline || `${category} on Studable`,
+    headline: data.headline || `${category} on BeyondPeer`,
     bio: data.bio || '',
     skills: Array.isArray(data.skills) ? data.skills : [],
     interests: Array.isArray(data.interests) ? data.interests : [],

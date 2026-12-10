@@ -51,8 +51,9 @@ app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description=(
-        "**Studable API** — Social Connection & Networking Platform backend.\n\n"
-        "Connect. Discover. Grow."
+        "**BeyondPeer API** — A real-time networking platform where students and "
+        "professionals meet, exchange ideas and discover opportunities.\n\n"
+        "Beyond connections. Beyond boundaries."
     ),
     docs_url=None if settings.is_production else "/docs",
     redoc_url=None if settings.is_production else "/redoc",
@@ -253,7 +254,7 @@ async def root_health() -> dict:
 @app.get("/", tags=["Root"], summary="API root")
 def root() -> dict:
     return {
-        "message": "Studable API is running",
+        "message": "BeyondPeer API is running",
         "version": settings.APP_VERSION,
         "docs": "/docs",
     }

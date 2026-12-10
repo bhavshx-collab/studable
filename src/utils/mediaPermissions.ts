@@ -72,7 +72,7 @@ export function checkMediaSupport(): { ok: true } | { ok: false; details: MediaE
         title: 'HTTPS Required for Camera & Microphone',
         message: 'Browsers block camera and microphone access on non-HTTPS origins.',
         guidance: [
-          'Open Studable over https:// (Vercel production) or http://localhost during local development.',
+          'Open BeyondPeer over https:// (Vercel production) or http://localhost during local development.',
           'Avoid LAN IP addresses such as http://192.168.x.x or http://0.0.0.0.',
         ],
       },

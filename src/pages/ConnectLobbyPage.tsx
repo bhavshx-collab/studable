@@ -76,10 +76,10 @@ const LANGUAGES = ['English', 'Spanish', 'French', 'German', 'Hindi', 'Japanese'
 function mapBackendUser(raw: any): UserProfile {
   return {
     id: raw?.id || '',
-    displayName: raw?.display_name || raw?.displayName || 'Studable Peer',
+    displayName: raw?.display_name || raw?.displayName || 'BeyondPeer Peer',
     avatarUrl: raw?.avatar_url || raw?.avatarUrl || undefined,
     category: raw?.category || 'Student',
-    headline: raw?.headline || `${raw?.category || 'Member'} on Studable`,
+    headline: raw?.headline || `${raw?.category || 'Member'} on BeyondPeer`,
     bio: raw?.bio || '',
     skills: Array.isArray(raw?.skills) ? raw.skills : [],
     interests: Array.isArray(raw?.interests) ? raw.interests : [],

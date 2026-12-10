@@ -77,7 +77,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               How it works
             </a>
             <a
-              href="#inside-studable"
+              href="#inside-beyondpeer"
               className="hover:text-[var(--editorial-ink)] transition-colors"
             >
               Product
@@ -153,7 +153,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 How it works
               </a>
               <a
-                href="#inside-studable"
+                href="#inside-beyondpeer"
                 onClick={() => setMobileMenuOpen(false)}
                 className="py-1.5 border-b border-[var(--editorial-border)]"
               >
@@ -219,8 +219,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-5 pt-4 border-t border-[var(--editorial-border)]">
                   <p className="sm:col-span-7 text-base sm:text-[17px] leading-[1.6] text-[var(--editorial-ink-muted)]">
-                    Meet like-minded people, exchange ideas and build meaningful connections through
-                    real conversations.
+                    Beyond connections. Beyond boundaries. A real-time networking platform where
+                    students and professionals meet, exchange ideas and discover opportunities.
                   </p>
 
                   <div className="sm:col-span-5 flex flex-col items-start gap-3">
@@ -276,7 +276,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             >
               <div className="lg:col-span-4 space-y-4">
                 <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
-                  01 / Why Studable Exists
+                  01 / Why BeyondPeer Exists
                 </div>
 
                 <figure className="group space-y-2">
@@ -310,7 +310,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     you are figuring out your next career step or exploring a subject deeply.
                   </p>
                   <p>
-                    Studable replaces endless scrolling with calm, direct conversation. Instead of
+                    BeyondPeer replaces endless scrolling with calm, direct conversation. Instead of
                     posting for attention, you find thoughtful peers and talk face to face, by
                     voice, or over message when you both want to listen.
                   </p>
@@ -353,7 +353,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-8 border-b border-[var(--editorial-border)] items-end">
               <div className="lg:col-span-7 space-y-2.5">
                 <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
-                  02 / How Studable Works
+                  02 / How BeyondPeer Works
                 </div>
                 <h2 className="font-swiss font-semibold text-[clamp(1.8rem,3.3vw,2.85rem)] leading-[1.08] tracking-[-0.03em]">
                   Three simple steps from{' '}
@@ -440,14 +440,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 4. Actual Studable Interface Previews (Interactive Showcase) */}
-        <section id="inside-studable" className="border-b border-[var(--editorial-border)]">
+        {/* 4. Actual BeyondPeer Interface Previews (Interactive Showcase) */}
+        <section id="inside-beyondpeer" className="border-b border-[var(--editorial-border)]">
           <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-12 lg:py-16">
             <motion.div {...revealMotion} className="space-y-8">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
                 <div className="lg:col-span-6 space-y-2">
                   <div className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-ink-muted)]">
-                    03 / Inside Studable
+                    03 / Inside BeyondPeer
                   </div>
                   <h2 className="font-swiss font-semibold text-[clamp(1.75rem,3.1vw,2.6rem)] leading-[1.08] tracking-[-0.03em]">
                     A calm space built around{' '}
@@ -514,7 +514,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={onStartConnecting}
                     className="group self-start inline-flex items-center gap-2 text-xs font-swiss font-medium uppercase tracking-[0.08em] text-[var(--editorial-ink)] hover:text-[var(--editorial-cobalt)] cursor-pointer"
                   >
-                    Try Studable yourself
+                    Try BeyondPeer yourself
                     <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
                   </button>
                 </div>
@@ -881,7 +881,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="flex items-center gap-3">
             <StudableLogo size="sm" />
             <span>·</span>
-            <span>Less scrolling. More connecting.</span>
+            <span>Beyond connections. Beyond boundaries.</span>
           </div>
 
           <div className="flex items-center gap-5">
@@ -897,13 +897,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <a href="#how-it-works" className="hover:text-[var(--editorial-ink)]">
               How it works
             </a>
-            <a href="#inside-studable" className="hover:text-[var(--editorial-ink)]">
+            <a href="#inside-beyondpeer" className="hover:text-[var(--editorial-ink)]">
               Product
             </a>
             <a href="#safety" className="hover:text-[var(--editorial-ink)]">
               Safety
             </a>
-            <span>© {new Date().getFullYear()} Studable</span>
+            <span>© {new Date().getFullYear()} BeyondPeer</span>
           </div>
         </div>
       </footer>

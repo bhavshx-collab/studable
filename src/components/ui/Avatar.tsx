@@ -39,7 +39,7 @@ function getInitials(name: string): string {
 }
 
 export const Avatar: React.FC<AvatarProps> = ({ name, src, size = 'md', online }) => {
-  const safeName = name || 'Studable Member';
+  const safeName = name || 'BeyondPeer Member';
   const resolvedSrc = resolveAvatarUrl(src, API_BASE_URL);
   const [imgError, setImgError] = useState(false);
 
