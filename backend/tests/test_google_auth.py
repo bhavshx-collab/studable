@@ -537,3 +537,90 @@ def test_suspended_google_user_is_blocked(client: TestClient, db: Session, monke
     assert resp.status_code == 302
     assert resp.headers["location"] == "http://localhost:5173/login?google_error=suspended"
     assert client.cookies.get(settings.REFRESH_COOKIE_NAME) is None
+
+
+def test_head_prefetch_missing_crypto_and_access_log_redaction(
+    client: TestClient, monkeypatch
+):
+    import logging
+    from pathlib import Path
+    from jwt.exceptions import MissingCryptographyError
+    from app.core.security_audit import AccessLogRedactionFilter, redact_sensitive_query_params
+
+    # 1. Verify requirements.txt uses valid PyJWT[crypto] extra + cryptography pin
+    req_text = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text(encoding="utf-8")
+    assert "PyJWT[crypto]" in req_text
+    assert "PyJWT[cryptography]" not in req_text
+    assert "cryptography==" in req_text
+
+    # 2. HEAD prefetch on callback returns 405 and does NOT consume Redis state
+    state, nonce = _start_google_flow(client)
+    head_resp = client.head(
+        f"/api/v1/auth/google/callback?code=c1&state={state}",
+        follow_redirects=False,
+    )
+    assert head_resp.status_code == 405
+
+    now = int(time.time())
+    _mock_google_exchange(
+        monkeypatch,
+        lambda _cv: _sign_id_token(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": settings.GOOGLE_CLIENT_ID,
+                "sub": f"head-ok-{uuid.uuid4().hex[:8]}",
+                "email": f"head_{uuid.uuid4().hex[:8]}@gmail.com",
+                "email_verified": True,
+                "nonce": nonce,
+                "iat": now,
+                "exp": now + 300,
+            }
+        ),
+    )
+    get_after_head = client.get(
+        f"/api/v1/auth/google/callback?code=c1&state={state}",
+        follow_redirects=False,
+    )
+    assert get_after_head.status_code == 302
+    assert get_after_head.headers["location"] == "http://localhost:5173/onboarding"
+
+    # 3. MissingCryptographyError redirects safely instead of raising 500
+    state_err, _ = _start_google_flow(client)
+
+    def _raise_missing_crypto(*args, **kwargs):
+        raise MissingCryptographyError("RS256 requires 'cryptography'")
+
+    _mock_google_exchange(monkeypatch, lambda _cv: "eyJhbGciOiJSUzI1NiIsImtpZCI6InRlc3QtZ29vZ2xlLWtpZC0xIn0.e30.sig")
+    monkeypatch.setattr("app.services.google_oauth_service.jwt.PyJWK.from_dict", _raise_missing_crypto)
+    err_resp = client.get(
+        f"/api/v1/auth/google/callback?code=c2&state={state_err}",
+        follow_redirects=False,
+    )
+    assert err_resp.status_code == 302
+    assert err_resp.headers["location"] == "http://localhost:5173/login?google_error=oauth_failed"
+
+    # 4. Access log filter redacts code, state, tokens, and WS tickets
+    raw_path = "/api/v1/auth/google/callback?state=SECRET_STATE&code=4%2F0SECRET_CODE&scope=openid&ticket=SECRET_TICKET"
+    redacted = redact_sensitive_query_params(raw_path)
+    assert "SECRET_STATE" not in redacted
+    assert "SECRET_CODE" not in redacted
+    assert "SECRET_TICKET" not in redacted
+    assert "state=[REDACTED]" in redacted
+    assert "code=[REDACTED]" in redacted
+    assert "scope=openid" in redacted
+
+    record = logging.LogRecord(
+        name="uvicorn.access",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg='%s - "%s %s HTTP/%s" %d',
+        args=("10.0.0.1:1234", "GET", raw_path, "1.1", 302),
+        exc_info=None,
+    )
+    assert AccessLogRedactionFilter().filter(record) is True
+    formatted = record.getMessage()
+    assert "SECRET_STATE" not in formatted
+    assert "SECRET_CODE" not in formatted
+    assert "state=[REDACTED]" in formatted
+    assert "code=[REDACTED]" in formatted

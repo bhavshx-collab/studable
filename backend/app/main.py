@@ -37,12 +37,14 @@ from app.api.websockets import signaling_ws
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from app.core.limiter import limiter
+from app.core.security_audit import install_access_log_redaction_filter
 from app.workers.matching_worker import matching_worker_loop
 
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,
     format="%(asctime)s | %(levelname)-8s | %(name)s â€” %(message)s",
 )
+install_access_log_redaction_filter()
 logger = logging.getLogger(__name__)
 
 app = FastAPI(
@@ -170,6 +172,7 @@ _worker_task: Optional[asyncio.Task] = None
 async def on_startup() -> None:
     """Initialize background services (matching engine worker)."""
     global _worker_task
+    install_access_log_redaction_filter()
     try:
         redis = get_redis_client()
         _worker_task = asyncio.create_task(matching_worker_loop(redis, interval=2.0))

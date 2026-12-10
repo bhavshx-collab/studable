@@ -23,7 +23,8 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 import jwt
-from jwt import InvalidTokenError
+from jwt import PyJWTError
+from jwt.exceptions import MissingCryptographyError
 
 from app.core.config import settings
 
@@ -185,7 +186,7 @@ async def verify_google_id_token(id_token: str, expected_nonce: str) -> GoogleId
     """
     try:
         header = jwt.get_unverified_header(id_token)
-    except InvalidTokenError as exc:
+    except PyJWTError as exc:
         raise GoogleOAuthError("invalid_token", "Malformed Google identity token header.") from exc
 
     alg = header.get("alg")
@@ -213,7 +214,10 @@ async def verify_google_id_token(id_token: str, expected_nonce: str) -> GoogleId
             leeway=30,
             options={"require": ["exp", "iat", "iss", "aud", "sub", "nonce"]},
         )
-    except InvalidTokenError as exc:
+    except MissingCryptographyError as exc:
+        logger.error("Google ID token verification failed due to missing cryptography backend: %s", exc)
+        raise GoogleOAuthError("oauth_failed", "Authentication service cryptography dependency error.") from exc
+    except (PyJWTError, ValueError, KeyError, TypeError) as exc:
         logger.warning("Google ID token validation failed: %s", exc)
         raise GoogleOAuthError("invalid_token", "Invalid or expired Google identity token.") from exc
 

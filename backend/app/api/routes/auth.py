@@ -304,7 +304,12 @@ async def google_login_start(
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
     code_verifier, code_challenge = build_pkce_pair()
-    browser_secret = secrets.token_urlsafe(32)
+    existing_browser_secret = request.cookies.get(_OAUTH_STATE_COOKIE) or ""
+    browser_secret = (
+        existing_browser_secret
+        if 24 <= len(existing_browser_secret) <= 128
+        else secrets.token_urlsafe(32)
+    )
 
     state_payload = json.dumps(
         {
@@ -353,7 +358,7 @@ async def google_login_callback(
     error: str | None = Query(None),
     db: Session = Depends(get_db),
     redis: Redis = Depends(get_redis),
-) -> RedirectResponse:
+) -> FastAPIResponse:
     """Validate state/PKCE/OIDC token, handle account resolution, and set session cookie."""
     if not is_google_oauth_configured():
         return _oauth_error_redirect(request, "unavailable")
