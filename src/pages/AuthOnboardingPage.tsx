@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,8 +18,13 @@ import { StudableLogo } from '../components/brand/StudableLogo';
 import { INTEREST_OPTIONS } from '../constants/appContent';
 import {
   AuthError,
+  cancelGoogleLinkApi,
+  confirmGoogleLinkApi,
+  getGoogleAuthUrl,
+  getGoogleLinkStatusApi,
   getMeFullApi,
   loginApi,
+  mapGoogleErrorCode,
   registerApi,
   updateProfileApi,
   uploadAvatarApi,
@@ -37,6 +42,9 @@ import { useTheme } from '../utils/theme';
 
 interface AuthOnboardingPageProps {
   initialMode?: 'login' | 'register';
+  initialStage?: 'auth' | 'onboarding';
+  initialProfile?: UserProfile;
+  initialEmail?: string;
   onComplete: (profile: UserProfile, email: string, settings?: OwnAccountSettings) => void;
   onBackToLanding: () => void;
 }
@@ -62,42 +70,138 @@ function deriveUsername(displayName: string, email: string): string {
 
 export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
   initialMode = 'register',
+  initialStage = 'auth',
+  initialProfile,
+  initialEmail = '',
   onComplete,
   onBackToLanding,
 }) => {
   const { theme, toggleTheme } = useTheme();
-  const [stage, setStage] = useState<'auth' | 'onboarding'>('auth');
+  const [stage, setStage] = useState<'auth' | 'onboarding'>(initialStage);
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
 
   // Auth form fields
-  const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState('');
+  const [displayName, setDisplayName] = useState(initialProfile?.displayName || '');
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [ageInput, setAgeInput] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [googleRedirecting, setGoogleRedirecting] = useState(false);
+  const [pendingGoogleLinkEmail, setPendingGoogleLinkEmail] = useState<string | null>(null);
+  const [googleLinkPassword, setGoogleLinkPassword] = useState('');
+  const [googleLinkSubmitting, setGoogleLinkSubmitting] = useState(false);
 
   // Onboarding wizard fields
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [category, setCategory] = useState<AccountCategory>('Student');
-  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
+  const [category, setCategory] = useState<AccountCategory>(initialProfile?.category || 'Student');
+  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(initialProfile?.avatarUrl);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [headline, setHeadline] = useState('');
-  const [bio, setBio] = useState('');
-  const [interests, setInterests] = useState<InterestTag[]>(['Technology', 'Career Development']);
-  const [skills, setSkills] = useState<string[]>([]);
+  const [headline, setHeadline] = useState(initialProfile?.headline || '');
+  const [bio, setBio] = useState(initialProfile?.bio || '');
+  const [interests, setInterests] = useState<InterestTag[]>(
+    initialProfile?.interests && initialProfile.interests.length > 0
+      ? initialProfile.interests
+      : ['Technology', 'Career Development']
+  );
+  const [skills, setSkills] = useState<string[]>(initialProfile?.skills || []);
   const [skillInput, setSkillInput] = useState('');
-  const [languages, setLanguages] = useState<string[]>(['English']);
+  const [languages, setLanguages] = useState<string[]>(
+    initialProfile?.languages && initialProfile.languages.length > 0
+      ? initialProfile.languages
+      : ['English']
+  );
   const [preferredAudience, setPreferredAudience] = useState<AudiencePreference>('Anyone');
-  const [preferredLanguage, setPreferredLanguage] = useState('English');
+  const [preferredLanguage, setPreferredLanguage] = useState(
+    initialProfile?.languages?.[0] || 'English'
+  );
   const [defaultMatchingMode, setDefaultMatchingMode] = useState<MatchingMode>('interest');
   const [onboardingError, setOnboardingError] = useState<string | null>(null);
   const [savingOnboarding, setSavingOnboarding] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const needsAdultVerification = Boolean(initialProfile && !initialProfile.isAdultVerified);
+
+  useEffect(() => {
+    setStage(initialStage);
+  }, [initialStage]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const gErr = params.get('google_error');
+    const gLink = params.get('google_link');
+
+    if (gErr) {
+      setMode('login');
+      setAuthError(mapGoogleErrorCode(gErr));
+      params.delete('google_error');
+      const nextQs = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}`
+      );
+    }
+
+    if (gLink === 'pending') {
+      setMode('login');
+      void getGoogleLinkStatusApi().then((status) => {
+        if (status.pending) {
+          setPendingGoogleLinkEmail(status.emailHint || 'your existing email');
+        } else {
+          setAuthError('Your Google account linking session expired. Please try again.');
+        }
+      });
+      params.delete('google_link');
+      const nextQs = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}`
+      );
+    }
+  }, []);
+
+  const handleGoogleContinue = () => {
+    if (googleRedirecting || authSubmitting) return;
+    setAuthError(null);
+    setGoogleRedirecting(true);
+    window.location.assign(getGoogleAuthUrl());
+  };
+
+  const handleConfirmGoogleLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    if (!googleLinkPassword) {
+      setAuthError('Please enter your existing account password to link Google.');
+      return;
+    }
+    setGoogleLinkSubmitting(true);
+    try {
+      await confirmGoogleLinkApi(googleLinkPassword);
+      const { profile, settings } = await getMeFullApi();
+      setPendingGoogleLinkEmail(null);
+      setGoogleLinkPassword('');
+      onComplete(profile, settings.email || '', settings);
+    } catch (err) {
+      setAuthError(
+        extractApiErrorMessage(err, 'Unable to verify password and link Google account.')
+      );
+    } finally {
+      setGoogleLinkSubmitting(false);
+    }
+  };
+
+  const handleCancelGoogleLink = async () => {
+    await cancelGoogleLinkApi();
+    setPendingGoogleLinkEmail(null);
+    setGoogleLinkPassword('');
+    setAuthError(null);
+  };
 
   const passwordChecks = useMemo(
     () => ({
@@ -247,18 +351,29 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
 
     setSavingOnboarding(true);
     try {
+      const parsedAge = needsAdultVerification ? Number(ageInput) : undefined;
       const { profile, settings } = await updateProfileApi({
         display_name: displayName.trim() || undefined,
         category,
         headline: headline.trim() || `${category} on Studable`,
         bio: bio.trim(),
-        avatar_url: avatarUrl,
+        avatar_url:
+          avatarUrl && !avatarUrl.toLowerCase().startsWith('data:')
+            ? avatarUrl
+            : undefined,
         interests,
         skills: finalSkills,
         languages: finalLanguages,
         preferred_audience: preferredAudience,
         preferred_language: preferredLanguage,
         default_matching_mode: defaultMatchingMode,
+        ...(needsAdultVerification && parsedAge
+          ? {
+              age: Math.floor(parsedAge),
+              accepted_terms: acceptedTerms,
+              complete_onboarding: true,
+            }
+          : { complete_onboarding: true, accepted_terms: true }),
       });
       onComplete(profile, settings.email || email.trim(), settings);
     } catch (err) {
@@ -440,6 +555,100 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                 </div>
               )}
 
+              {pendingGoogleLinkEmail ? (
+                <form
+                  onSubmit={handleConfirmGoogleLink}
+                  className="border border-[var(--editorial-border-strong)] bg-[var(--editorial-surface)] p-5 space-y-4"
+                >
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-swiss uppercase tracking-[0.14em] text-[var(--editorial-cobalt)] font-semibold">
+                      Secure Account Linking
+                    </p>
+                    <h2 className="font-swiss font-semibold text-base text-[var(--editorial-ink)]">
+                      Verify your password to link Google
+                    </h2>
+                    <p className="text-xs text-[var(--editorial-ink-muted)] leading-relaxed">
+                      An account already exists for{' '}
+                      <strong className="text-[var(--editorial-ink)]">
+                        {pendingGoogleLinkEmail}
+                      </strong>
+                      . Enter your Studable password once to securely connect Google Sign-In.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="google-link-password"
+                      className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
+                    >
+                      Account password
+                    </label>
+                    <input
+                      id="google-link-password"
+                      type="password"
+                      autoComplete="current-password"
+                      value={googleLinkPassword}
+                      onChange={(e) => setGoogleLinkPassword(e.target.value)}
+                      placeholder="Enter your existing password"
+                      className={inputClass}
+                      required
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="submit"
+                      disabled={googleLinkSubmitting}
+                      className="flex-1 h-10 bg-[var(--editorial-cobalt)] hover:bg-[var(--editorial-cobalt-hover)] text-white font-swiss text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
+                    >
+                      {googleLinkSubmitting ? 'Verifying...' : 'Verify & Link Google'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelGoogleLink}
+                      className="px-4 h-10 border border-[var(--editorial-border-strong)] text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] hover:text-[var(--editorial-ink)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleGoogleContinue}
+                    disabled={googleRedirecting || authSubmitting}
+                    className="w-full h-11 border border-[var(--editorial-border-strong)] bg-[var(--editorial-surface)] hover:border-[var(--editorial-cobalt)] text-[var(--editorial-ink)] font-swiss text-sm font-medium inline-flex items-center justify-center gap-2.5 cursor-pointer transition-colors disabled:opacity-55"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.49 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.13H1.03v3.14C3.04 21.15 7.21 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.03 14.02A7.18 7.18 0 0 1 4.65 12c0-.7.13-1.38.38-2.02V6.84H1.03A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.03 5.16l4-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.79 0 3.4.62 4.67 1.82l3.5-3.5C18.07 1.19 15.3 0 12 0 7.21 0 3.04 2.85 1.03 6.84l4 3.14C6.01 6.94 8.76 4.75 12 4.75Z"
+                      />
+                    </svg>
+                    {googleRedirecting ? 'Redirecting to Google...' : 'Continue with Google'}
+                  </button>
+
+                  <div className="flex items-center gap-3">
+                    <span className="h-px flex-1 bg-[var(--editorial-border)]" />
+                    <span className="text-[11px] font-swiss uppercase tracking-[0.12em] text-[var(--editorial-ink-subtle)]">
+                      or with email
+                    </span>
+                    <span className="h-px flex-1 bg-[var(--editorial-border)]" />
+                  </div>
+
               <form onSubmit={handleAuthSubmit} className="space-y-4">
                 {mode === 'register' && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -593,6 +802,8 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                   )}
                 </button>
               </form>
+                </>
+              )}
             </div>
           ) : (
             /* 4-Step Editorial Onboarding */
@@ -645,7 +856,63 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
               )}
 
               {step === 1 && (
-                <div className="border border-[var(--editorial-border)] divide-y divide-[var(--editorial-border)]">
+                <div className="space-y-4">
+                  {needsAdultVerification && (
+                    <div className="border border-[var(--editorial-border)] bg-[var(--editorial-surface)] p-4 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="sm:col-span-2">
+                          <label
+                            htmlFor="onboard-display-name"
+                            className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
+                          >
+                            Full name
+                          </label>
+                          <input
+                            id="onboard-display-name"
+                            type="text"
+                            value={displayName}
+                            onChange={(e) => setDisplayName(e.target.value)}
+                            placeholder="Maya Chen"
+                            className={inputClass}
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="onboard-age"
+                            className="block text-xs font-swiss font-medium text-[var(--editorial-ink-muted)] mb-1.5"
+                          >
+                            Age (18+)
+                          </label>
+                          <input
+                            id="onboard-age"
+                            type="number"
+                            min={18}
+                            max={120}
+                            value={ageInput}
+                            onChange={(e) => setAgeInput(e.target.value)}
+                            placeholder="21"
+                            className={inputClass}
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <label className="flex items-start gap-2.5 text-xs text-[var(--editorial-ink-muted)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={acceptedTerms}
+                          onChange={(e) => setAcceptedTerms(e.target.checked)}
+                          className="mt-0.5 accent-[var(--editorial-cobalt)]"
+                        />
+                        <span>
+                          I confirm I am at least 18 years old and agree to respectful 1-on-1 conduct.
+                        </span>
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="border border-[var(--editorial-border)] divide-y divide-[var(--editorial-border)]">
                   {CATEGORIES.map((item) => {
                     const selected = category === item.value;
                     return (
@@ -679,6 +946,7 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                       </button>
                     );
                   })}
+                  </div>
                 </div>
               )}
 
@@ -962,6 +1230,21 @@ export const AuthOnboardingPage: React.FC<AuthOnboardingPageProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (step === 1 && needsAdultVerification) {
+                        if (displayName.trim().length < 2) {
+                          setOnboardingError('Please enter your full name (at least 2 characters).');
+                          return;
+                        }
+                        const parsedAge = Number(ageInput);
+                        if (!ageInput || Number.isNaN(parsedAge) || parsedAge < 18 || parsedAge > 120) {
+                          setOnboardingError('You must be 18 or older to use Studable.');
+                          return;
+                        }
+                        if (!acceptedTerms) {
+                          setOnboardingError('Please confirm that you are 18+ and agree to respectful conduct.');
+                          return;
+                        }
+                      }
                       if (step === 3 && interests.length === 0) {
                         setOnboardingError('Select at least one interest to continue.');
                         return;

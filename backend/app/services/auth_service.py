@@ -11,12 +11,13 @@ so that it is fully testable without spinning up an HTTP server.
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.security_audit import audit_security_event
@@ -30,6 +31,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.auth import RefreshToken
+from app.models.connection import Connection
 from app.models.user import User
 from app.schemas.auth import (
     LoginRequest,
@@ -84,6 +86,8 @@ def register_user(payload: RegisterRequest, db: Session) -> tuple[User, str, str
         is_verified=False,
         is_adult_verified=is_adult_verified,
         is_minor=is_minor,
+        onboarding_completed=True,
+        auth_provider="local",
         is_suspended=False,
     )
     db.add(user)
@@ -116,7 +120,7 @@ def login_user(payload: LoginRequest, db: Session) -> tuple[User, str, str]:
         detail="Invalid email or password.",
     )
 
-    if user is None or user.deleted_at is not None:
+    if user is None or user.deleted_at is not None or not user.password_hash:
         # Still run a dummy verify to defend against timing attacks.
         verify_password(payload.password, _DUMMY_HASH)
         audit_security_event("login_failed", reason="unknown_account")
@@ -233,6 +237,48 @@ async def revoke_all_user_sessions(user_id: str, db: Session, redis: Any = None)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
+def generate_unique_username(db: Session, display_name: str, email: str) -> str:
+    """Create a unique 3–32 char [a-z0-9_] username for OAuth onboarding."""
+    seed = re.sub(r"[^a-z0-9_]", "", (display_name or email.split("@")[0] or "member").lower())
+    base = seed[:18] if len(seed) >= 3 else f"user{seed}"[:18]
+    for _ in range(10):
+        candidate = f"{base}_{secrets.token_hex(3)}"[:32]
+        if db.scalar(select(User.id).where(User.username == candidate)) is None:
+            return candidate
+    return f"user_{secrets.token_hex(6)}"
+
+
+def issue_session_tokens(db: Session, user: User) -> tuple[str, str]:
+    """Mint JWT access token and rotated HttpOnly refresh token for *user*."""
+    raw_access = create_access_token(subject=user.id, role=user.role)
+    raw_refresh, _ = _create_refresh_token(db, user)
+    db.commit()
+    return raw_access, raw_refresh
+
+
+def build_user_me_response(user: User, db: Session) -> UserMeResponse:
+    """Build UserMeResponse with accurate connection count and has_password flag."""
+    resp = UserMeResponse.model_validate(user)
+    resp.has_password = bool(user.password_hash and user.password_hash != "DELETED")
+    resp.connection_count = (
+        db.execute(
+            select(func.count())
+            .select_from(Connection)
+            .where(
+                and_(
+                    Connection.status == "accepted",
+                    or_(
+                        Connection.requester_id == user.id,
+                        Connection.recipient_id == user.id,
+                    ),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    return resp
+
 
 def _create_refresh_token(db: Session, user: User) -> tuple[str, RefreshToken]:
     """Generate, hash, and persist a new refresh token record."""

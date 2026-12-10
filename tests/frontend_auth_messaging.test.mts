@@ -863,3 +863,40 @@ test('uploadAvatarApi sends multipart/form-data with auth, retries 401 once, and
     authApi.setAccessToken(null);
   }
 });
+
+test('Google OAuth helpers expose URL, map errors cleanly, and confirm password linking', async () => {
+  assert.equal(
+    authApi.getGoogleAuthUrl(),
+    'https://studableapi-production.up.railway.app/api/v1/auth/google'
+  );
+  assert.match(authApi.mapGoogleErrorCode('cancelled') || '', /cancelled/i);
+  assert.match(authApi.mapGoogleErrorCode('suspended') || '', /suspended/i);
+  assert.equal(authApi.mapGoogleErrorCode(null), null);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.endsWith('/api/v1/auth/google/link-status')) {
+      assert.equal(init?.credentials, 'include');
+      return new Response(JSON.stringify({ pending: true, email_hint: 'm***@gmail.com' }), { status: 200 });
+    }
+    if (url.endsWith('/api/v1/auth/google/link')) {
+      assert.equal(init?.method, 'POST');
+      assert.equal(init?.credentials, 'include');
+      return new Response(JSON.stringify({ access_token: makeFakeJwt(900, 'u-linked') }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const status = await authApi.getGoogleLinkStatusApi();
+    assert.deepEqual(status, { pending: true, emailHint: 'm***@gmail.com' });
+
+    const linked = await authApi.confirmGoogleLinkApi('ValidPass123!');
+    assert.ok(linked.accessToken);
+    assert.equal(authApi.getAccessToken(), linked.accessToken);
+  } finally {
+    globalThis.fetch = originalFetch;
+    authApi.setAccessToken(null);
+  }
+});

@@ -39,8 +39,11 @@ export interface UserProfile {
   isVerified?: boolean;
   isAdultVerified?: boolean;
   isMinor?: boolean;
+  onboardingCompleted?: boolean;
   isSuspended?: boolean;
   role?: 'member' | 'admin';
+  authProvider?: string;
+  hasPassword?: boolean;
   presenceStatus?: PresenceStatus;
 }
 

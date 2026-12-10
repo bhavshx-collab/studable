@@ -20,15 +20,13 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
 from redis.asyncio import Redis
-from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, get_db
 from app.core.redis import get_redis
-from app.models.connection import Connection
 from app.models.user import User, UserAvatar, UserInterest, UserLanguage, UserSkill
 from app.schemas.auth import UserMeResponse
-from app.services.auth_service import revoke_all_user_sessions
+from app.services.auth_service import build_user_me_response, revoke_all_user_sessions
 
 router = APIRouter(tags=["User Settings"])
 
@@ -100,6 +98,9 @@ class ProfileUpdateRequest(BaseModel):
     interests: Optional[list[str]] = None
     skills: Optional[list[str]] = None
     languages: Optional[list[str]] = None
+    age: Optional[int] = Field(None, ge=13, le=120)
+    accepted_terms: Optional[bool] = None
+    complete_onboarding: Optional[bool] = None
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -167,30 +168,26 @@ def update_my_profile(
         for lg in cleaned_langs:
             current_user.languages.append(UserLanguage(user_id=current_user.id, language=lg))
 
+    if body.age is not None:
+        if body.age < 18:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="You must be 18 or older to use Studable.",
+            )
+        current_user.is_adult_verified = True
+        current_user.is_minor = False
+
+    if body.complete_onboarding:
+        if not current_user.is_adult_verified or body.accepted_terms is not True:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="You must confirm you are 18 or older and agree to Studable's terms to continue.",
+            )
+        current_user.onboarding_completed = True
+
     db.commit()
     db.refresh(current_user)
-    return _to_user_me_response(current_user, db)
-
-
-def _to_user_me_response(user: User, db: Session) -> UserMeResponse:
-    resp = UserMeResponse.model_validate(user)
-    resp.connection_count = (
-        db.execute(
-            select(func.count())
-            .select_from(Connection)
-            .where(
-                and_(
-                    Connection.status == "accepted",
-                    or_(
-                        Connection.requester_id == user.id,
-                        Connection.recipient_id == user.id,
-                    ),
-                )
-            )
-        ).scalar_one()
-        or 0
-    )
-    return resp
+    return build_user_me_response(current_user, db)
 
 
 @router.post("/users/me/avatar", response_model=UserMeResponse, summary="Upload profile picture")
@@ -262,7 +259,7 @@ async def upload_my_avatar(
     current_user.avatar_url = f"/api/v1/users/{current_user.id}/avatar?v={digest[:12]}"
     db.commit()
     db.refresh(current_user)
-    return _to_user_me_response(current_user, db)
+    return build_user_me_response(current_user, db)
 
 
 @router.get("/users/{user_id}/avatar", summary="Fetch persisted user profile picture")

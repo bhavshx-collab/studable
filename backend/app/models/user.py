@@ -53,7 +53,9 @@ class User(Base):
     # ── Identity ──────────────────────────────────────────────────────────────
     username: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
+    auth_provider: Mapped[str] = mapped_column(String(32), nullable=False, default="local", server_default="local")
 
     # ── Profile ───────────────────────────────────────────────────────────────
     display_name: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -67,6 +69,9 @@ class User(Base):
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_adult_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_minor: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    onboarding_completed: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
     is_suspended: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # member | admin
     role: Mapped[str] = mapped_column(String(16), default="member", nullable=False)
@@ -138,6 +143,7 @@ class User(Base):
         ),
         Index("ix_users_email", "email"),
         Index("ix_users_username", "username"),
+        Index("ix_users_google_sub", "google_sub"),
         Index("ix_users_deleted_at", "deleted_at"),
     )
 

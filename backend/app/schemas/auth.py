@@ -122,6 +122,10 @@ class ResendVerificationRequest(BaseModel):
     email: EmailStr
 
 
+class GoogleLinkRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=128)
+
+
 # ── Current user (me) ─────────────────────────────────────────────────────────
 
 class UserMeResponse(BaseModel):
@@ -140,8 +144,11 @@ class UserMeResponse(BaseModel):
     is_verified: bool
     is_adult_verified: bool = False
     is_minor: bool = False
+    onboarding_completed: bool = True
     is_suspended: bool
     role: str
+    auth_provider: str = "local"
+    has_password: bool = True
     show_online_status: bool
     allow_random_discovery: bool
     preferred_audience: str

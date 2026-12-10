@@ -331,6 +331,9 @@ function AppRoutes() {
       }
       setAuthStatus('authenticated');
       setAuthErrorMessage(null);
+      if (profile.onboardingCompleted === false) {
+        return;
+      }
       connectRealTimeServices();
       if (!webrtcConfigRef.current) {
         void refreshWebRTCConfig();
@@ -929,6 +932,36 @@ function AppRoutes() {
   }
 
   // ── 3. Auth & Onboarding Route ─────────────────────────────────────────────
+  if (
+    authStatus === 'authenticated' &&
+    currentUser &&
+    currentUser.onboardingCompleted === false
+  ) {
+    return (
+      <AuthOnboardingPage
+        initialStage="onboarding"
+        initialProfile={currentUser}
+        initialEmail={accountSettings.email}
+        onBackToLanding={() => navigate('/')}
+        onComplete={async (profile, email, settings) => {
+          const nextSettings: OwnAccountSettings = settings ?? {
+            ...accountSettings,
+            email,
+          };
+          await hydrateUser(profile, nextSettings);
+          navigate('/dashboard', { replace: true });
+        }}
+      />
+    );
+  }
+
+  if (pathname === '/onboarding') {
+    if (authStatus !== 'authenticated' || !currentUser) {
+      return <Redirect to="/login" replace />;
+    }
+    return <Redirect to="/dashboard" replace />;
+  }
+
   if (pathname === '/auth' || pathname === '/login' || pathname === '/register') {
     if (authStatus === 'authenticated') {
       return <Redirect to="/dashboard" replace />;
@@ -944,7 +977,9 @@ function AppRoutes() {
             email,
           };
           await hydrateUser(profile, nextSettings);
-          navigate('/dashboard', { replace: true });
+          navigate(profile.onboardingCompleted === false ? '/onboarding' : '/dashboard', {
+            replace: true,
+          });
         }}
       />
     );

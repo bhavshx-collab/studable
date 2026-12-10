@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     EMAILS_FROM_EMAIL: str = "noreply@studable.app"
     EMAILS_FROM_NAME: str = "Studable"
 
+    # Google OAuth 2.0 / OIDC
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REDIRECT_URI: str = ""
+
     # Rate Limits (slowapi)
     RATE_LIMIT_AUTH: str = "20/minute"
     RATE_LIMIT_MESSAGING: str = "60/minute"

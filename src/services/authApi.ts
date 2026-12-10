@@ -128,6 +128,9 @@ export interface ProfileUpdatePayload {
   interests?: string[];
   skills?: string[];
   languages?: string[];
+  age?: number;
+  accepted_terms?: boolean;
+  complete_onboarding?: boolean;
 }
 
 export class AuthError extends Error {
@@ -370,7 +373,10 @@ function mapMeResponse(data: any): { profile: UserProfile; settings: OwnAccountS
     isVerified: data.is_verified ?? false,
     isAdultVerified: data.is_adult_verified ?? false,
     isMinor: data.is_minor ?? false,
+    onboardingCompleted: data.onboarding_completed ?? true,
     role: data.role || 'member',
+    authProvider: data.auth_provider || 'local',
+    hasPassword: data.has_password ?? true,
   };
 
   const settings: OwnAccountSettings = {
@@ -565,4 +571,76 @@ export async function changePasswordApi(
     const data = await response.json().catch(() => ({}));
     throw new AuthError(response.status, data, 'Failed to update password.');
   }
+}
+
+// ── Google OAuth 2.0 / OIDC Helpers ──────────────────────────────────────────
+
+export function getGoogleAuthUrl(): string {
+  return `${API_BASE_URL}/api/v1/auth/google`;
+}
+
+export async function getGoogleLinkStatusApi(): Promise<{
+  pending: boolean;
+  emailHint: string | null;
+}> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/auth/google/link-status`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    return { pending: false, emailHint: null };
+  }
+  const data = await response.json().catch(() => ({}));
+  return {
+    pending: Boolean(data.pending),
+    emailHint: typeof data.email_hint === 'string' ? data.email_hint : null,
+  };
+}
+
+export async function confirmGoogleLinkApi(
+  password: string
+): Promise<{ accessToken: string }> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/auth/google/link`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ password }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new AuthError(
+      response.status,
+      data,
+      'Unable to link Google account. Please verify your password.'
+    );
+  }
+  const accessToken = data.access_token || '';
+  setAccessToken(accessToken);
+  return { accessToken };
+}
+
+export async function cancelGoogleLinkApi(): Promise<void> {
+  await fetch(`${API_BASE_URL}/api/v1/auth/google/link/cancel`, {
+    method: 'POST',
+    credentials: 'include',
+  }).catch(() => undefined);
+}
+
+const GOOGLE_OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  cancelled: 'Google sign-in was cancelled. You can try again or sign in with email.',
+  suspended: 'Your account has been suspended. Contact support for assistance.',
+  email_unverified: 'Your Google account email must be verified to continue.',
+  expired_state: 'Your Google sign-in session expired. Please try again.',
+  invalid_state: 'Security check failed during Google sign-in. Please try again.',
+  account_conflict: 'This Google account cannot be linked because a conflict was detected.',
+  account_unavailable: 'This account is no longer active.',
+  unavailable: 'Google Sign-In is not configured on this server yet.',
+  invalid_token: 'Could not verify your Google identity token. Please try again.',
+  invalid_request: 'Invalid Google authentication callback. Please try again.',
+  oauth_failed: 'Google authentication failed. Please try again.',
+};
+
+export function mapGoogleErrorCode(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return GOOGLE_OAUTH_ERROR_MESSAGES[code] || GOOGLE_OAUTH_ERROR_MESSAGES.oauth_failed;
 }
