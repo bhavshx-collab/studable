@@ -624,3 +624,251 @@ def test_head_prefetch_missing_crypto_and_access_log_redaction(
     assert "SECRET_CODE" not in formatted
     assert "state=[REDACTED]" in formatted
     assert "code=[REDACTED]" in formatted
+
+
+def test_verified_authoritative_google_account_auto_links_and_preserves_data(
+    client: TestClient, db: Session, monkeypatch
+):
+    from app.models.connection import Connection
+
+    email = f"verified_{uuid.uuid4().hex[:8]}@gmail.com"
+    peer = User(
+        username=f"peer_{uuid.uuid4().hex[:8]}",
+        email=f"peer_{uuid.uuid4().hex[:8]}@gmail.com",
+        password_hash=hash_password("PeerPass1!"),
+        display_name="Connected Peer",
+        is_verified=True,
+        is_adult_verified=True,
+        onboarding_completed=True,
+    )
+    local_user = User(
+        username=f"gauto_{uuid.uuid4().hex[:8]}",
+        email=email,
+        password_hash=hash_password("KeepPassword1!"),
+        display_name="Existing Verified User",
+        headline="ML Researcher",
+        bio="Preserved bio content",
+        avatar_url="/api/v1/users/existing/avatar?v=keep",
+        is_verified=True,
+        is_adult_verified=True,
+        onboarding_completed=True,
+    )
+    db.add_all([peer, local_user])
+    db.flush()
+    db.add(Connection(requester_id=local_user.id, recipient_id=peer.id, status="accepted"))
+    db.commit()
+    db.refresh(local_user)
+
+    state, nonce = _start_google_flow(client)
+    now = int(time.time())
+    sub = f"google-sub-{uuid.uuid4().hex[:12]}"
+
+    _mock_google_exchange(
+        monkeypatch,
+        lambda _cv: _sign_id_token(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": settings.GOOGLE_CLIENT_ID,
+                "sub": sub,
+                "email": email,
+                "email_verified": True,
+                "name": "Different Google Name",
+                "picture": "https://lh3.googleusercontent.com/a/new-pic",
+                "nonce": nonce,
+                "iat": now,
+                "exp": now + 300,
+            }
+        ),
+    )
+
+    cb = client.get(
+        f"/api/v1/auth/google/callback?code=auto-link-code&state={state}",
+        follow_redirects=False,
+    )
+    assert cb.status_code == 302
+    assert cb.headers["location"] == "http://localhost:5173/dashboard"
+    assert client.cookies.get(settings.REFRESH_COOKIE_NAME)
+
+    db.refresh(local_user)
+    assert local_user.google_sub == sub
+    assert local_user.auth_provider == "local+google"
+    assert local_user.display_name == "Existing Verified User"
+    assert local_user.bio == "Preserved bio content"
+    assert local_user.avatar_url == "/api/v1/users/existing/avatar?v=keep"
+    assert db.scalar(select(func.count()).select_from(User).where(User.email == email)) == 1
+
+    # Existing connection & profile remain intact via /auth/me
+    ref = client.post("/api/v1/auth/refresh")
+    assert ref.status_code == 200
+    me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {ref.json()['access_token']}"})
+    assert me.status_code == 200
+    assert me.json()["connection_count"] == 1
+    assert me.json()["auth_provider"] == "local+google"
+
+    # Existing password login continues to work
+    pw_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "KeepPassword1!"},
+    )
+    assert pw_login.status_code == 200
+
+
+def test_verified_workspace_hd_auto_links_while_unverified_and_non_authoritative_require_verification(
+    client: TestClient, db: Session, monkeypatch
+):
+    now = int(time.time())
+
+    # 1. Verified Google Workspace (matching `hd` claim) -> auto-links safely
+    ws_email = f"faculty_{uuid.uuid4().hex[:8]}@stanford-demo.edu"
+    ws_user = User(
+        username=f"ws_{uuid.uuid4().hex[:8]}",
+        email=ws_email,
+        password_hash=hash_password("WorkspacePass1!"),
+        display_name="Faculty User",
+        is_verified=True,
+        is_adult_verified=True,
+        onboarding_completed=True,
+    )
+    # 2. Unverified Gmail user -> MUST NOT auto-link (prevents pre-hijack takeover)
+    unverified_gmail = f"unver_{uuid.uuid4().hex[:8]}@gmail.com"
+    unver_user = User(
+        username=f"uv_{uuid.uuid4().hex[:8]}",
+        email=unverified_gmail,
+        password_hash=hash_password("UnverifiedPass1!"),
+        display_name="Unverified Gmail",
+        is_verified=False,
+        is_adult_verified=True,
+        onboarding_completed=True,
+    )
+    # 3. Verified non-authoritative domain (e.g. yahoo.com without Google authority) -> MUST NOT auto-link
+    yahoo_email = f"ext_{uuid.uuid4().hex[:8]}@yahoo.com"
+    yahoo_user = User(
+        username=f"yh_{uuid.uuid4().hex[:8]}",
+        email=yahoo_email,
+        password_hash=hash_password("YahooPass1!"),
+        display_name="Yahoo User",
+        is_verified=True,
+        is_adult_verified=True,
+        onboarding_completed=True,
+    )
+    db.add_all([ws_user, unver_user, yahoo_user])
+    db.commit()
+
+    # Case 1: Workspace hd matches domain -> auto-linked
+    s1, n1 = _start_google_flow(client)
+    ws_sub = f"ws-sub-{uuid.uuid4().hex[:8]}"
+    _mock_google_exchange(
+        monkeypatch,
+        lambda _cv: _sign_id_token(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": settings.GOOGLE_CLIENT_ID,
+                "sub": ws_sub,
+                "email": ws_email,
+                "email_verified": True,
+                "hd": "stanford-demo.edu",
+                "nonce": n1,
+                "iat": now,
+                "exp": now + 300,
+            }
+        ),
+    )
+    r1 = client.get(f"/api/v1/auth/google/callback?code=c1&state={s1}", follow_redirects=False)
+    assert r1.status_code == 302
+    assert r1.headers["location"] == "http://localhost:5173/dashboard"
+    db.refresh(ws_user)
+    assert ws_user.google_sub == ws_sub
+
+    # Case 2: Unverified Gmail -> blocked from auto-linking, requires password verification
+    client.cookies.clear()
+    s2, n2 = _start_google_flow(client)
+    _mock_google_exchange(
+        monkeypatch,
+        lambda _cv: _sign_id_token(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": settings.GOOGLE_CLIENT_ID,
+                "sub": f"uv-sub-{uuid.uuid4().hex[:8]}",
+                "email": unverified_gmail,
+                "email_verified": True,
+                "nonce": n2,
+                "iat": now,
+                "exp": now + 300,
+            }
+        ),
+    )
+    r2 = client.get(f"/api/v1/auth/google/callback?code=c2&state={s2}", follow_redirects=False)
+    assert r2.status_code == 302
+    assert r2.headers["location"] == "http://localhost:5173/login?google_link=pending"
+    assert client.cookies.get(settings.REFRESH_COOKIE_NAME) is None
+    db.refresh(unver_user)
+    assert unver_user.google_sub is None
+
+    # Case 3: Verified Yahoo (non-authoritative domain) -> requires password verification
+    client.cookies.clear()
+    s3, n3 = _start_google_flow(client)
+    _mock_google_exchange(
+        monkeypatch,
+        lambda _cv: _sign_id_token(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": settings.GOOGLE_CLIENT_ID,
+                "sub": f"yh-sub-{uuid.uuid4().hex[:8]}",
+                "email": yahoo_email,
+                "email_verified": True,
+                "nonce": n3,
+                "iat": now,
+                "exp": now + 300,
+            }
+        ),
+    )
+    r3 = client.get(f"/api/v1/auth/google/callback?code=c3&state={s3}", follow_redirects=False)
+    assert r3.status_code == 302
+    assert r3.headers["location"] == "http://localhost:5173/login?google_link=pending"
+    db.refresh(yahoo_user)
+    assert yahoo_user.google_sub is None
+
+
+def test_conflicting_google_sub_prevents_account_takeover(
+    client: TestClient, db: Session, monkeypatch
+):
+    email = f"victim_{uuid.uuid4().hex[:8]}@gmail.com"
+    original_sub = f"sub-orig-{uuid.uuid4().hex[:8]}"
+    victim = User(
+        username=f"vic_{uuid.uuid4().hex[:8]}",
+        email=email,
+        password_hash=None,
+        google_sub=original_sub,
+        auth_provider="google",
+        display_name="Victim User",
+        is_verified=True,
+        is_adult_verified=True,
+        onboarding_completed=True,
+    )
+    db.add(victim)
+    db.commit()
+
+    s, n = _start_google_flow(client)
+    now = int(time.time())
+    _mock_google_exchange(
+        monkeypatch,
+        lambda _cv: _sign_id_token(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": settings.GOOGLE_CLIENT_ID,
+                "sub": f"sub-attacker-{uuid.uuid4().hex[:8]}",
+                "email": email,
+                "email_verified": True,
+                "nonce": n,
+                "iat": now,
+                "exp": now + 300,
+            }
+        ),
+    )
+    resp = client.get(f"/api/v1/auth/google/callback?code=attack&state={s}", follow_redirects=False)
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "http://localhost:5173/login?google_error=account_conflict"
+    assert client.cookies.get(settings.REFRESH_COOKIE_NAME) is None
+
+    db.refresh(victim)
+    assert victim.google_sub == original_sub

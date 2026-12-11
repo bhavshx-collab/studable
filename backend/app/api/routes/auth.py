@@ -441,7 +441,7 @@ async def google_login_callback(
         set_refresh_cookie(resp, raw_refresh, request=request)
         return resp
 
-    # 2. Check existing non-deleted account with matching email -> NEVER blind-merge!
+    # 2. Check existing non-deleted account with matching email
     existing_by_email = db.scalar(
         select(User).where(User.email == identity.email, User.deleted_at.is_(None))
     )
@@ -453,7 +453,37 @@ async def google_login_callback(
             audit_security_event("google_oauth_sub_conflict", user_id=existing_by_email.id)
             return _oauth_error_redirect(request, "account_conflict")
 
-        # Require explicit password verification before linking existing email/password account
+        # Safe automatic linking ONLY when BOTH:
+        #   1) Google verified email AND Google is authoritative for that email domain
+        #   2) Existing BeyondPeer account already has a verified email
+        if (
+            existing_by_email.google_sub is None
+            and existing_by_email.is_verified
+            and identity.email_verified
+            and identity.is_authoritative
+        ):
+            existing_by_email.google_sub = identity.sub
+            existing_by_email.auth_provider = (
+                "local+google" if existing_by_email.password_hash else "google"
+            )
+            if not existing_by_email.avatar_url and identity.picture:
+                existing_by_email.avatar_url = identity.picture
+
+            _raw_access, raw_refresh = issue_session_tokens(db, existing_by_email)
+            audit_security_event("google_account_auto_linked", user_id=existing_by_email.id)
+            target = (
+                f"{frontend_origin}/dashboard"
+                if existing_by_email.onboarding_completed
+                else f"{frontend_origin}/onboarding"
+            )
+            resp = RedirectResponse(url=target, status_code=status.HTTP_302_FOUND)
+            resp.headers["Cache-Control"] = "no-store"
+            resp.delete_cookie(key=_OAUTH_STATE_COOKIE, path="/", secure=is_https, httponly=True, samesite="lax")
+            set_refresh_cookie(resp, raw_refresh, request=request)
+            return resp
+
+        # Otherwise (unverified local email or non-authoritative email domain),
+        # require explicit password verification before linking.
         link_token = secrets.token_urlsafe(32)
         link_payload = json.dumps(
             {

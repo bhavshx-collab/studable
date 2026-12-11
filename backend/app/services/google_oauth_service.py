@@ -35,6 +35,7 @@ GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 GOOGLE_JWKS_URI = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ALLOWED_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
 GOOGLE_ALLOWED_ALGS = ("RS256", "ES256")
+GOOGLE_AUTHORITATIVE_DOMAINS = frozenset({"gmail.com", "googlemail.com"})
 
 _JWKS_CACHE_TTL_SECONDS = 300
 _jwks_cache: tuple[float, list[dict[str, Any]]] | None = None
@@ -56,6 +57,19 @@ class GoogleIdentity:
     email_verified: bool
     name: str
     picture: Optional[str]
+    is_authoritative: bool = False
+
+
+def is_google_authoritative_email(email: str, hosted_domain: Optional[str] = None) -> bool:
+    """Return True only when Google is authoritative for the verified email domain."""
+    if "@" not in email:
+        return False
+    domain = email.rsplit("@", 1)[1].strip().lower()
+    if domain in GOOGLE_AUTHORITATIVE_DOMAINS:
+        return True
+    if hosted_domain and hosted_domain.strip().lower() == domain:
+        return True
+    return False
 
 
 def is_google_oauth_configured() -> bool:
@@ -232,6 +246,8 @@ async def verify_google_id_token(id_token: str, expected_nonce: str) -> GoogleId
     sub = str(claims.get("sub") or "").strip()
     email = str(claims.get("email") or "").strip().lower()
     email_verified = claims.get("email_verified") is True
+    raw_hd = claims.get("hd")
+    hosted_domain = raw_hd.strip().lower() if isinstance(raw_hd, str) and raw_hd.strip() else None
 
     if not sub or not email:
         raise GoogleOAuthError("invalid_token", "Google token missing required identity claims.")
@@ -244,4 +260,5 @@ async def verify_google_id_token(id_token: str, expected_nonce: str) -> GoogleId
         email_verified=True,
         name=_sanitize_display_name(claims.get("name"), email),
         picture=_sanitize_google_picture(claims.get("picture")),
+        is_authoritative=is_google_authoritative_email(email, hosted_domain),
     )
